@@ -12,7 +12,7 @@ BODY = "M166 83C110 83 80 113 68 167L36 327C24 389 52 429 94 429C124 429 144 411
 
 
 def eyes(c, r=29):
-    return "".join(f'<circle cx="{x}" cy="198" r="{r}" fill="{c}"/>' for x in (180, 332))
+    return "".join(f'<circle cx="{x}" cy="188" r="{r}" fill="{c}"/>' for x in (180, 332))
 
 
 def smile(c, w=27):
