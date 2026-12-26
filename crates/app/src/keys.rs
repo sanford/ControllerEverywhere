@@ -105,7 +105,7 @@ impl Drop for Keyboard {
 /// Words have no tabs in them.
 fn to_line(t: &Typing) -> String {
     let b = |b: bool| b as usize;
-    let mut line = format!("{} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), t.chosen.unwrap_or(WORDS), t.word);
+    let mut line = format!("{} {} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), b(t.off), t.chosen.unwrap_or(WORDS + 1), t.word);
     for w in &t.words {
         line += "\t";
         line += w;
@@ -116,10 +116,10 @@ fn to_line(t: &Typing) -> String {
 fn from_line(line: &str) -> Option<Typing> {
     let mut parts = line.split('\t');
     let n: Vec<usize> = parts.next()?.split(' ').map(|w| w.parse().ok()).collect::<Option<_>>()?;
-    let &[row, column, capitals, more, locked, typed, private, chosen] = &n[..] else { return None };
+    let &[row, column, capitals, more, locked, typed, private, off, chosen] = &n[..] else { return None };
     let (word, words) = (parts.next()?.into(), parts.map(String::from).collect::<Vec<_>>());
-    let chosen = Some(chosen).filter(|c| *c < words.len());
-    Some(Typing { row, column, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, word, words, chosen })
+    let chosen = Some(chosen).filter(|c| *c <= words.len());
+    Some(Typing { row, column, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, off: off != 0, word, words, chosen })
 }
 
 /// On a screen 1080 high.
@@ -233,11 +233,15 @@ impl Render for Board {
         // The word as it's typed, then what could come of it.
         let chip = |on: bool| div().h(px(44.0 * s)).px(px(16.0 * s)).flex().items_center().rounded(px(14.0 * s)).whitespace_nowrap().when(on, |d| d.bg(rgb(CORAL)).text_color(rgb(GLASS)));
         let mut words = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(px(6.0 * s)).text_size(px(24.0 * s)).font_weight(FontWeight::SEMIBOLD);
+        if t.off {
+            words = words.child(div().font_weight(FontWeight::NORMAL).text_size(px(18.0 * s)).text_color(faint(0.7)).child("Suggestions are off here"));
+        }
         if !t.word.is_empty() {
-            words = words.child(chip(false).border_1().border_color(faint(0.4)).child(t.word.clone()));
+            let on = t.chosen == Some(0);
+            words = words.child(chip(on).flex_none().border_1().border_color(if on { rgb(CORAL).into() } else { faint(0.4) }).child(ending(&t.word)));
         }
         for (i, w) in t.words.iter().enumerate() {
-            words = words.child(chip(t.chosen == Some(i)).child(w.clone()));
+            words = words.child(chip(t.chosen == Some(i + 1)).child(w.clone()));
         }
         root = root.child(
             div().absolute().top(px(14.0 * s)).left_0().w_full().h(px(52.0 * s)).px(px(16.0 * s)).flex().items_center().gap(px(12.0 * s)).child(button(s, "LB", (GRAY, WHITE))).child(words).child(button(s, "RB", (GRAY, WHITE))),
@@ -255,6 +259,12 @@ impl Render for Board {
             ]),
         )
     }
+}
+
+/// The end of a long address, which is the part being typed.
+fn ending(word: &str) -> String {
+    let n = word.chars().count();
+    if n <= 28 { word.into() } else { word.chars().skip(n - 27).fold("…".into(), |s, c| s + c.encode_utf8(&mut [0; 4])) }
 }
 
 /// Smaller where it wouldn't fit across.
@@ -357,8 +367,8 @@ mod tests {
     #[test]
     fn what_to_show_survives_the_pipe() {
         let words = vec!["the".into(), "I'm".into()];
-        for (word, words, chosen) in [("th", words.clone(), None), ("th", words, Some(1)), ("", vec![], None)] {
-            let t = Typing { row: 3, column: 12, capitals: true, more: false, locked: true, typed: 12, private: false, word: word.into(), words, chosen };
+        for (word, words, chosen) in [("th", words.clone(), None), ("th", words.clone(), Some(0)), ("th", words, Some(2)), ("a@b", vec![], Some(0)), ("", vec![], None)] {
+            let t = Typing { row: 3, column: 12, capitals: true, more: false, locked: true, typed: 12, private: false, off: true, word: word.into(), words, chosen };
             assert_eq!(from_line(&to_line(&t)), Some(t));
         }
         assert_eq!(from_line("-"), None);

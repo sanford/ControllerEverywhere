@@ -14,7 +14,8 @@ fn main() {
     let words = |w: &str| w.split(' ').map(String::from).collect::<Vec<_>>();
     for (name, typing) in [
         ("letters", Typing { row: 0, column: 7, word: "th".into(), words: words("the that this that's"), ..Default::default() }),
-        ("words", Typing { row: 0, column: 7, word: "th".into(), words: words("the that this that's"), chosen: Some(1), ..Default::default() }),
+        ("words", Typing { row: 0, column: 7, word: "th".into(), words: words("the that this that's"), chosen: Some(0), ..Default::default() }),
+        ("private", Typing { row: 0, column: 7, private: true, off: true, ..Default::default() }),
         ("capitals", Typing { row: 3, column: 3, capitals: true, more: true, ..Default::default() }),
     ] {
         let text = platform::current_platform(true).text_system();

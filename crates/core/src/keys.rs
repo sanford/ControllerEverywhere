@@ -85,10 +85,13 @@ pub struct Typing {
     pub typed: u32,
     /// In a password box, or not known yet.
     pub private: bool,
-    /// The word so far, and what could come of it.
+    /// Private, and that's been checked.
+    pub off: bool,
+    /// What's been typed since the last space, whatever it is.
     pub word: String,
+    /// What could come of it.
     pub words: Vec<String>,
-    /// The word that's lit, in place of a letter.
+    /// What's lit above, in place of a letter: the word as typed, then `words`.
     pub chosen: Option<usize>,
 }
 
@@ -124,6 +127,7 @@ pub(crate) struct Keys {
     /// saved, and gone as the keyboard closes.
     text: String,
     pub private: bool,
+    checked: bool,
     words: Vec<String>,
     chosen: Option<usize>,
     picked: Option<Picked>,
@@ -144,6 +148,7 @@ impl Default for Keys {
             text: String::new(),
             // Until it's known not to be.
             private: true,
+            checked: false,
             words: Vec::new(),
             chosen: None,
             picked: None,
@@ -213,20 +218,21 @@ impl Keys {
             (Some(_), Way::Down) => self.chosen = None,
             (Some(_), Way::Up) => {}
             (Some(n), Way::Left) => self.chosen = Some(n.saturating_sub(1)),
-            (Some(n), Way::Right) => self.chosen = Some((n + 1).min(self.words.len() - 1)),
+            (Some(n), Way::Right) => self.chosen = Some((n + 1).min(self.words.len())),
             (None, Way::Left) => self.column = (self.column + COLUMNS - 1) % COLUMNS,
             (None, Way::Right) => self.column = (self.column + 1) % COLUMNS,
             (None, Way::Down) => self.row = (self.row + 1).min(ROWS - 1),
             (None, Way::Up) if self.row > 0 => self.row -= 1,
-            (None, Way::Up) => self.chosen = (!self.words.is_empty()).then_some(0),
+            (None, Way::Up) => self.chosen = (!self.typed_word().is_empty()).then_some(0),
         }
     }
 
-    /// Along the words. Back past the first is the letters again.
+    /// Along the words, starting from the one as typed. Back past it is the
+    /// letters again.
     pub fn along(&mut self, on: bool) {
         self.chosen = match self.chosen {
-            None if on && !self.words.is_empty() => Some(0),
-            Some(n) if on => Some((n + 1).min(self.words.len() - 1)),
+            None if on && !self.words.is_empty() => Some(1),
+            Some(n) if on => Some((n + 1).min(self.words.len())),
             Some(n) if n > 0 => Some(n - 1),
             _ => None,
         };
@@ -286,8 +292,9 @@ impl Keys {
     }
 
     fn pick(&mut self, n: usize, out: &mut Vec<Out>) {
-        let Some(word) = self.words.get(n).cloned() else { return };
         let typed = self.word().to_string();
+        // The first is what's there already, and only wants its space.
+        let Some(word) = (if n == 0 { Some(typed.clone()) } else { self.words.get(n - 1).cloned() }) else { return };
         let same = typed.chars().zip(word.chars()).take_while(|(a, b)| a == b).count();
         let erased: String = typed.chars().skip(same).collect();
         let added: String = word.chars().skip(same).chain([' ']).collect();
@@ -346,10 +353,16 @@ impl Keys {
     }
 
     pub fn typing_into(&mut self, private: bool) {
+        self.checked = true;
         if self.private != private {
             self.private = private;
             self.moved();
         }
+    }
+
+    /// Everything since the last space.
+    fn typed_word(&self) -> &str {
+        if self.private { "" } else { self.text.rsplit(char::is_whitespace).next().unwrap_or("") }
     }
 
     /// The word being typed, if it's one that could be suggested for.
@@ -381,7 +394,8 @@ impl Keys {
             locked: self.shift.latch == Latch::Locked,
             typed: self.typed,
             private: self.private,
-            word: if self.private { String::new() } else { self.word().into() },
+            off: self.private && self.checked,
+            word: self.typed_word().into(),
             words: self.words.clone(),
             chosen: self.chosen,
         }

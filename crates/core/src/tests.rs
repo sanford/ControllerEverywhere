@@ -391,7 +391,7 @@ fn bumpers_move_along_the_words_and_a_takes_whats_lit() {
     assert_eq!((t.word.as_str(), t.words.join(" ").as_str(), t.chosen), ("th", "the that this that's", None));
     push(&mut e, Button::RightShoulder, at + 10);
     push(&mut e, Button::RightShoulder, at + 20);
-    assert_eq!(e.typing().unwrap().chosen, Some(1));
+    assert_eq!(e.typing().unwrap().chosen, Some(2));
     push(&mut e, Button::South, at + 30);
     at += 100;
     // One space, though Y was pressed out of habit, and none before a comma.
@@ -447,7 +447,11 @@ fn a_password_is_never_guessed_at_and_an_address_isnt_a_word() {
     let mut at = 0;
     spell(&mut e, "th", &mut at);
     let t = e.typing().unwrap();
-    assert!(t.private && t.words.is_empty() && t.word.is_empty(), "until it's known");
+    assert!(t.private && !t.off && t.words.is_empty() && t.word.is_empty(), "until it's known");
+    push(&mut e, Button::Up, at + 10);
+    assert_eq!(e.typing().unwrap().chosen, None);
+    e.typing_into(true);
+    assert!(e.typing().unwrap().off);
     e.typing_into(false);
     assert_eq!(e.typing().unwrap().word, "", "nothing from before");
     spell(&mut e, "me@th", &mut at);
@@ -475,6 +479,28 @@ fn up_reaches_the_words_and_b_steps_back_before_it_closes() {
     assert_eq!(e.typing().unwrap().chosen, None);
     push(&mut e, Button::East, at + 600);
     assert!(e.typing().is_none());
+}
+
+#[test]
+fn up_starts_at_the_word_as_typed_and_a_sends_it_whatever_it_is() {
+    for what in ["hel", "zxqv", "teh", "me@th", "a1", "?"] {
+        let (mut e, mut at) = (open(), 0);
+        spell(&mut e, what, &mut at);
+        assert_eq!(e.typing().unwrap().word, what);
+        while e.typing().unwrap().chosen.is_none() {
+            at += 200;
+            push(&mut e, Button::Up, at);
+        }
+        assert_eq!(e.typing().unwrap().chosen, Some(0));
+        push(&mut e, Button::South, at + 10);
+        let sent = e.take();
+        assert_eq!(text(sent.clone()), format!("{what} "));
+        let t = e.typing().unwrap();
+        assert!(t.chosen.is_none() && t.word.is_empty(), "ready for the next");
+        push(&mut e, Button::West, at + 20);
+        assert_eq!(text([sent, e.take()].concat()), what);
+        assert_eq!(e.typing().unwrap().word, what);
+    }
 }
 
 #[test]

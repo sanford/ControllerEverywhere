@@ -70,7 +70,7 @@ Decided 2026-12-26, after building two others: easy to understand the first time
 
 - Y opens a strip along the bottom of the screen, or the top while the pointer is down there. The alphabet is in two rows of 13, with numbers and symbols below. Two rows halve the travel of one: 3.4 moves a letter against 6.7, measured on our own docs.
 - One place is lit, and **A takes whatever is lit**. A flick or a d-pad press moves one, holding goes on, and further is faster.
-- Words are in a row above: the word as typed, then up to four that go on from it or fix a slip. The bumpers move along them, or up from the top row does.
+- Words are in a row above: the word as typed, then up to four that go on from it or fix a slip. Up from the top row goes to the word as typed, whatever it is, and A finishes it with a space. The bumpers go straight to the suggestions.
 - **Nothing typed ever changes unless a word is selected**, and X right after puts it back.
 - X deletes, Y is space, B steps back and then closes, Menu is Enter. LT and RT jump to the numbers and symbols. Pressing the left stick is Shift: held, tapped for one, or tapped twice to lock.
 - Sentences after the first start with a capital by themselves.
@@ -80,7 +80,7 @@ Next: guessing the next word, more languages and layouts, accents, and learning 
 
 ### Around it
 
-- **Suggestions:** three words, accepted with the bumpers and d-pad. Runs on the device from a bundled word list, and learns only if turned on.
+- **Suggestions:** run on the device from a bundled word list, and learns only if turned on.
 - **Your layout:** characters come from the active system layout, including accents and dead keys.
 - **Placement:** appears near the text cursor without covering it, and falls back to the lower center.
 - **Passwords:** suggestions and learning are off in password fields. When we can't tell, a button turns them off.
