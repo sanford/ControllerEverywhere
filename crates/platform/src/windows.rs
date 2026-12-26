@@ -165,6 +165,17 @@ pub fn prepare() {
 }
 pub fn stay_responsive() {}
 
+/// Ends the busy circle Windows shows beside the pointer for a new program. It
+/// waits up to 5 s for the program's first look at its messages, and one with
+/// no window never looks.
+pub fn started() {
+    unsafe {
+        let mut m = std::mem::zeroed();
+        PostQuitMessage(0);
+        GetMessageW(&mut m, std::ptr::null_mut(), 0, 0);
+    }
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }

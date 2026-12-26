@@ -59,6 +59,7 @@ impl Guard {
 
 /// The second copy's whole life.
 pub fn run() {
+    ce_platform::started();
     watch(std::io::BufReader::new(std::io::stdin()), ce_platform::release);
 }
 

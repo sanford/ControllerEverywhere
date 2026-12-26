@@ -275,6 +275,8 @@ pub fn ask_permission() {
 
 pub fn prepare() {}
 
+pub fn started() {}
+
 /// The menu bar colours our icon itself.
 pub fn light_taskbar() -> bool {
     false
