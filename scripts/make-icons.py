@@ -27,7 +27,7 @@ def bars(c):
     return "".join(f'<rect x="{x}" y="152" width="50" height="150" rx="14" fill="{c}"/>' for x in (180, 282))
 
 
-def app(tile=512, radius=114, scale=0.84, small=False, state="on"):
+def app(tile=512, radius=114, scale=0.98, small=False, state="on"):
     c = GREY if state == "none" else CORAL
     r = 36 if small else 33
     face = {"on": eyes(c, r) + smile(c, 36 if small else 27), "paused": bars(c), "none": eyes(c, r) + smile(c, 36 if small else 27)}[state]
@@ -38,7 +38,7 @@ def app(tile=512, radius=114, scale=0.84, small=False, state="on"):
 
 def little(state="on"):
     """For small sizes: fills the square, with a bolder face."""
-    return app(scale=0.98, radius=90, small=True, state=state)
+    return app(radius=90, small=True, state=state)
 
 
 def menu_bar(state):

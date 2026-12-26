@@ -221,12 +221,17 @@ pub fn coral(cx: &mut App) {
     });
 }
 
+fn closing_keys() -> Vec<KeyBinding> {
+    let keys: &[&str] = if cfg!(target_os = "macos") { &["escape", "cmd-w", "cmd-q"] } else { &["escape", "ctrl-w"] };
+    keys.iter().map(|k| KeyBinding::new(k, Close, None)).collect()
+}
+
 /// The second copy's whole life.
 pub fn run() {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         gpui_kit::init(cx);
         look(None, cx);
-        cx.bind_keys([KeyBinding::new("escape", Close, None), KeyBinding::new("secondary-w", Close, None), KeyBinding::new("secondary-q", Close, None)]);
+        cx.bind_keys(closing_keys());
         // Shorter on a TV with big scaling, and then it scrolls.
         let room = cx.primary_display().map_or(px(HEIGHT), |d| d.bounds().size.height - px(100.0));
         let options = WindowOptions {
@@ -282,6 +287,12 @@ mod tests {
 
     fn file(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("ce-{name}-{}", std::process::id())).join("settings.json")
+    }
+
+    /// GPUI panics on a key it doesn't know.
+    #[test]
+    fn the_closing_keys_are_real() {
+        assert!(!closing_keys().is_empty());
     }
 
     #[gpui_kit::test]
