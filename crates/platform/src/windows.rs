@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use cc_core::{Hold, Tap};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW};
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -164,6 +165,19 @@ pub fn prepare() {
 }
 pub fn stay_responsive() {}
 
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+/// Whether the taskbar is light, so the icon on it has to be dark.
+pub fn light_taskbar() -> bool {
+    let (path, name) = (wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), wide("SystemUsesLightTheme"));
+    let (mut light, mut size) = (0u32, 4u32);
+    // SAFETY: names that end in zero, and a number with its size.
+    let e = unsafe { RegGetValueW(HKEY_CURRENT_USER, path.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut light).cast(), &mut size) };
+    e == 0 && light != 0
+}
+
 /// So the guard has no window, and outlives a closed terminal.
 pub fn detach(c: &mut std::process::Command) {
     std::os::windows::process::CommandExt::creation_flags(c, CREATE_NO_WINDOW);
@@ -174,7 +188,7 @@ pub struct SingleInstance(HANDLE);
 impl SingleInstance {
     /// `None` when another copy is running. Freed by the system if this one dies.
     pub fn take() -> Option<Self> {
-        let name: Vec<u16> = "Local\\ControllerController".encode_utf16().chain([0]).collect();
+        let name = wide("Local\\ControllerController");
         // SAFETY: a name that ends in zero; the handle is kept or closed.
         unsafe {
             let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());

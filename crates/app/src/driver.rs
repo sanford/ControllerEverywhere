@@ -16,6 +16,7 @@ pub struct Status {
     pub paused: bool,
     pub pads: Vec<String>,
     pub problem: Option<String>,
+    pub light_taskbar: bool,
 }
 
 pub enum Ask {
@@ -37,6 +38,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     };
     let (mut engine, mut output) = (Engine::new(Settings::default()), Output::new());
     let mut held: Vec<Hold> = Vec::new();
+    let mut light_taskbar = cc_platform::light_taskbar();
     let start = Instant::now();
     let (mut said, mut allowed, mut checked) = (None, dry || cc_platform::allowed(), Instant::now());
     if !allowed {
@@ -73,8 +75,9 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         guard.say(held.iter().copied());
         if checked.elapsed() > Duration::from_secs(if allowed { 5 } else { 1 }) {
             (allowed, checked) = (dry || cc_platform::allowed(), Instant::now());
+            light_taskbar = cc_platform::light_taskbar();
         }
-        let status = Status { allowed, paused: engine.paused(), pads: engine.pads().map(String::from).collect(), problem: None };
+        let status = Status { allowed, paused: engine.paused(), pads: engine.pads().map(String::from).collect(), problem: None, light_taskbar };
         if said.as_ref() != Some(&status) {
             // Windows gets its own controller navigation back whenever we're not driving.
             quiet.set(!status.paused && !status.pads.is_empty());

@@ -42,7 +42,7 @@ fn picture(s: &Status) -> Icon {
             let d = if on { shape.max(-holes) } else { shape.abs() - 1.4 };
             let a = (0.5 - d).clamp(0.0, 1.0);
             // macOS colours it to suit the menu bar. Windows shows it as it is.
-            let c = if cfg!(target_os = "macos") { 0 } else { 255 };
+            let c = if cfg!(target_os = "macos") || s.light_taskbar { 25 } else { 255 };
             rgba.extend([c, c, c, (a * 255.0) as u8]);
         }
     }
@@ -64,7 +64,7 @@ fn says(s: &Status) -> String {
 impl Tray {
     /// On the main thread, once the app is running.
     pub fn new(chosen: impl Fn(Chosen) + Send + Sync + 'static) -> Result<Self, String> {
-        let s = Status { allowed: true, ..Default::default() };
+        let s = Status { allowed: true, light_taskbar: cc_platform::light_taskbar(), ..Default::default() };
         let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit Controller Controller", true, None));
         let hint = MenuItem::new("Back + Start pauses and resumes", false, None);
         let menu = Menu::new();

@@ -9,4 +9,4 @@ mod windows;
 #[cfg(windows)]
 use windows as os;
 
-pub use os::{Output, Quiet, SingleInstance, allowed, ask_permission, detach, prepare, release, stay_responsive};
+pub use os::{Output, Quiet, SingleInstance, allowed, ask_permission, detach, light_taskbar, prepare, release, stay_responsive};
