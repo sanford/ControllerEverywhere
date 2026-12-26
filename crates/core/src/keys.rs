@@ -103,6 +103,28 @@ pub enum Way {
     Down,
 }
 
+/// What a mouse did to the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    /// Row and column.
+    Key(usize, usize),
+    /// As `Typing::chosen` counts them.
+    Word(usize),
+    /// What A does.
+    Press,
+    Space,
+    Enter,
+    /// Down, then up.
+    Delete(bool),
+    Capitals,
+    Along(bool),
+    /// To this row, or back from it.
+    Jump(usize),
+    /// What B does.
+    Back,
+    Close,
+}
+
 /// A word just picked, for X to take back.
 struct Picked {
     typed: String,
@@ -236,6 +258,20 @@ impl Keys {
             Some(n) if n > 0 => Some(n - 1),
             _ => None,
         };
+    }
+
+    /// Lights a letter.
+    pub fn to(&mut self, row: usize, column: usize) {
+        (self.row, self.column, self.chosen) = (row.min(ROWS - 1), column.min(COLUMNS - 1), None);
+    }
+
+    /// Lights a word. False if there's no such word.
+    pub fn choose(&mut self, n: usize) -> bool {
+        let there = n <= self.words.len() && !self.typed_word().is_empty();
+        if there {
+            self.chosen = Some(n);
+        }
+        there
     }
 
     /// Back to the letters. False if it was there already.

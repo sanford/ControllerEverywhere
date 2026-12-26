@@ -14,10 +14,12 @@ use std::time::Duration;
 
 use dpad::Dpad;
 use keys::{Keys, Way};
-pub use keys::{COLUMNS, NUMBERS, ROWS, SYMBOLS, Typing, WORDS, key};
+pub use keys::{COLUMNS, Click, NUMBERS, ROWS, SYMBOLS, Typing, WORDS, key};
 use trigger::Trigger;
 
 pub type PadId = u32;
+/// Stands in for a controller when a mouse holds something on the keyboard.
+const MOUSE: PadId = PadId::MAX;
 
 /// By position, not by label: Nintendo's B and Xbox's A are both `South`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -384,10 +386,7 @@ impl Engine {
                 Button::South | Button::RightStick if down => keys.press(&mut self.out),
                 Button::North if down => keys.space(&mut self.out),
                 Button::West if down => {
-                    if !keys.undo(&mut self.out) {
-                        keys.deleted();
-                        self.hold(Hold::Backspace, pad, button, now);
-                    }
+                    self.erase(pad, now);
                 }
                 Button::East if down => {
                     if !keys.back() {
@@ -411,6 +410,56 @@ impl Engine {
         } else {
             self.usual(pad, button, down, now);
         }
+    }
+
+    fn erase(&mut self, pad: PadId, now: Duration) {
+        if let Some((_, keys)) = &mut self.typing
+            && !keys.undo(&mut self.out)
+        {
+            keys.deleted();
+            self.hold(Hold::Backspace, pad, Button::West, now);
+        }
+    }
+
+    /// A mouse on the keyboard, which types as whoever opened it.
+    pub fn clicked(&mut self, click: Click, now: Duration) {
+        if click == Click::Delete(false) {
+            return self.let_go(MOUSE, Button::West);
+        }
+        let Some((_, keys)) = &mut self.typing else { return };
+        match click {
+            Click::Key(row, column) => {
+                keys.to(row, column);
+                keys.press(&mut self.out);
+            }
+            Click::Word(n) => {
+                if keys.choose(n) {
+                    keys.press(&mut self.out);
+                }
+            }
+            Click::Press => keys.press(&mut self.out),
+            Click::Space => keys.space(&mut self.out),
+            Click::Enter => keys.enter(&mut self.out),
+            Click::Delete(_) => self.erase(MOUSE, now),
+            Click::Capitals => {
+                // However long the click took.
+                keys.shift(true, now);
+                keys.shift(false, now);
+            }
+            Click::Along(on) => keys.along(on),
+            Click::Jump(row) => keys.jump(row),
+            Click::Back => {
+                if !keys.back() {
+                    self.stop_typing();
+                }
+            }
+            Click::Close => self.stop_typing(),
+        }
+    }
+
+    /// Whether a mouse is holding Delete down.
+    pub fn click_held(&self) -> bool {
+        self.held.values().any(|by| by.contains(&(MOUSE, Button::West)))
     }
 
     fn hold(&mut self, what: Hold, pad: PadId, button: Button, now: Duration) {

@@ -259,6 +259,12 @@ fn password_boxes(asked: std::sync::mpsc::Receiver<()>, tell: std::sync::mpsc::S
     }
 }
 
+/// Whether any mouse button is down, or was since the last time.
+pub fn mouse_down() -> bool {
+    // All three are asked, so that none is left over for next time.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().fold(false, |down, b| (unsafe { GetAsyncKeyState(b as i32) } as u16 & 0x8001 != 0) | down)
+}
+
 pub fn near_pointer() -> Option<crate::Near> {
     // SAFETY: plain queries into structs of the right size.
     unsafe {

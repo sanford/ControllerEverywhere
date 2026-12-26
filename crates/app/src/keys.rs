@@ -1,16 +1,16 @@
 //! The keyboard on the screen: a second copy of this program, which only draws.
 //!
-//! It never takes focus, even when its X is clicked, which it says on its
-//! output. The app starts it once there's
+//! It never takes focus, even when it's clicked, which it only passes on. The
+//! app starts it once there's
 //! a controller, so it opens at once, and tells it what to show a line at a time.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-use ce_core::{COLUMNS, NUMBERS, ROWS, Typing, WORDS, key};
+use ce_core::{COLUMNS, Click, NUMBERS, ROWS, Typing, WORDS, key};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -31,12 +31,67 @@ impl Line {
     }
 }
 
+/// What the other copy says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Said {
+    Click(Click),
+    /// The screen it opened on, then its left, top, right and bottom there.
+    At(u64, (f32, f32, f32, f32)),
+}
+
+fn say(what: Said) {
+    // The app has gone if this fails, and this copy is about to.
+    let _ = writeln!(std::io::stdout(), "{}", said_line(what));
+}
+
+fn said_line(what: Said) -> String {
+    let click = match what {
+        Said::At(screen, (l, t, r, b)) => return format!("at {screen} {l} {t} {r} {b}"),
+        Said::Click(c) => c,
+    };
+    match click {
+        Click::Key(row, column) => format!("key {row} {column}"),
+        Click::Word(n) => format!("word {n}"),
+        Click::Press => "press".into(),
+        Click::Space => "space".into(),
+        Click::Enter => "enter".into(),
+        Click::Delete(down) => format!("delete {}", down as u8),
+        Click::Capitals => "capitals".into(),
+        Click::Along(on) => format!("along {}", on as u8),
+        Click::Jump(row) => format!("jump {row}"),
+        Click::Back => "back".into(),
+        Click::Close => "close".into(),
+    }
+}
+
+fn from_said(line: &str) -> Option<Said> {
+    let words: Vec<&str> = line.split(' ').collect();
+    let n = |i: usize| words.get(i)?.parse::<usize>().ok();
+    let row = |i| n(i).filter(|r| *r < ROWS);
+    let f = |i: usize| words.get(i)?.parse::<f32>().ok();
+    Some(Said::Click(match words[0] {
+        "at" => return Some(Said::At(words.get(1)?.parse().ok()?, (f(2)?, f(3)?, f(4)?, f(5)?))),
+        "key" => Click::Key(row(1)?, n(2)?),
+        "word" => Click::Word(n(1)?),
+        "press" => Click::Press,
+        "space" => Click::Space,
+        "enter" => Click::Enter,
+        "delete" => Click::Delete(n(1)? == 1),
+        "capitals" => Click::Capitals,
+        "along" => Click::Along(n(1)? == 1),
+        "jump" => Click::Jump(row(1)?),
+        "back" => Click::Back,
+        "close" => Click::Close,
+        _ => return None,
+    }))
+}
+
 /// The app's side.
 #[derive(Default)]
 pub struct Keyboard {
     child: Option<(Child, Arc<Line>)>,
-    /// Its X was clicked.
-    closed: Arc<AtomicBool>,
+    said: Option<Receiver<Said>>,
+    at: Option<(u64, (f32, f32, f32, f32))>,
     tried: Option<Instant>,
     shown: Option<Typing>,
 }
@@ -59,13 +114,10 @@ impl Keyboard {
             Err(e) => return eprintln!("no keyboard: {e}"),
         };
         let Some(mut pipe) = child.stdin.take() else { return };
-        if let Some(mut said) = child.stdout.take() {
-            let closed = self.closed.clone();
-            std::thread::spawn(move || {
-                while said.read_exact(&mut [0]).is_ok() {
-                    closed.store(true, Relaxed);
-                }
-            });
+        if let Some(out) = child.stdout.take() {
+            let (tell, said) = std::sync::mpsc::channel();
+            std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).filter_map(|l| from_said(&l)).try_for_each(|s| tell.send(s)));
+            self.said = Some(said);
         }
         let line = Arc::new(Line::default());
         let from = line.clone();
@@ -86,7 +138,26 @@ impl Keyboard {
         self.child = Some((child, line));
     }
 
-    /// Whether it's there, if it's wanted. False too once someone closes it.
+    /// What's been clicked on it since the last time.
+    pub fn clicks(&mut self) -> Vec<Click> {
+        let (at, mut clicks) = (&mut self.at, Vec::new());
+        for s in self.said.iter().flat_map(|s| s.try_iter()) {
+            match s {
+                Said::At(screen, place) => *at = Some((screen, place)),
+                Said::Click(c) => clicks.push(c),
+            }
+        }
+        // Any from before it opened are about the last time.
+        if self.shown.is_some() { clicks } else { Vec::new() }
+    }
+
+    /// Whether the pointer is on it.
+    pub fn under(&self, near: &ce_platform::Near) -> bool {
+        let (x, y) = near.pointer;
+        self.shown.is_some() && self.at.is_some_and(|(screen, (l, t, r, b))| screen == near.screen && x >= l && x < r && y >= t && y < b)
+    }
+
+    /// Whether it can be seen, if it's wanted.
     pub fn show(&mut self, typing: Option<Typing>) -> bool {
         if let Some((child, _)) = &mut self.child
             && !matches!(child.try_wait(), Ok(None))
@@ -97,12 +168,11 @@ impl Keyboard {
             self.shown = None;
             return typing.is_none();
         };
-        // One from before it opened is about the last time.
-        if self.closed.swap(false, Relaxed) && typing.is_some() && self.shown.is_some() {
-            return false;
-        }
         if self.shown == typing {
             return true;
+        }
+        if typing.is_none() {
+            self.at = None;
         }
         let say = typing.as_ref().map_or("-".into(), to_line);
         self.shown = typing;
@@ -208,7 +278,7 @@ fn button(s: f32, name: &'static str, (back, front): (u32, u32)) -> Div {
 }
 
 /// A bumper or trigger, shaped like one and quieter than what can be typed.
-fn shoulder(s: f32, name: &'static str) -> Div {
+fn shoulder(s: f32, name: &'static str, does: Click) -> impl IntoElement {
     let (round, square) = (px(13.0 * s), px(4.0 * s));
     let (left, right) = match name {
         "LB" => (round, square),
@@ -231,6 +301,9 @@ fn shoulder(s: f32, name: &'static str) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(0xa9afba))
         .child(name)
+        .id(name)
+        .hover(|d| d.bg(rgb(GRAY)).text_color(rgb(WHITE)))
+        .on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(does)))
 }
 
 impl Render for Board {
@@ -252,6 +325,10 @@ impl Render for Board {
                 let size = if on { 36.0 } else { 26.0 + 3.0 * lit };
                 root = root.child(
                     div()
+                        .id(row * COLUMNS + column)
+                        .rounded(px(14.0 * s))
+                        .hover(|d| d.bg(faint(0.14)).text_color(rgb(if on { GLASS } else { WHITE })))
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(Click::Key(row, column))))
                         .absolute()
                         .left(px((SIDE + ACROSS * column as f32) * s))
                         .top(px((TOP + DOWN * row as f32) * s))
@@ -270,20 +347,22 @@ impl Render for Board {
         }
         for (i, name) in ["LT", "RT"].into_iter().enumerate() {
             let y = TOP + DOWN * (NUMBERS + i) as f32;
-            root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(shoulder(s, name)));
+            root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(shoulder(s, name, Click::Jump(NUMBERS + i))));
         }
         // The word as it's typed, then what could come of it.
-        let chip = |on: bool| div().h(px(44.0 * s)).px(px(16.0 * s)).flex().items_center().rounded(px(14.0 * s)).whitespace_nowrap().when(on, |d| d.bg(rgb(CORAL)).text_color(rgb(GLASS)));
+        let chip = |n: usize| {
+            let on = t.chosen == Some(n);
+            div().id(("word", n)).when(!on, |d| d.hover(|d| d.bg(faint(0.14)))).on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(Click::Word(n)))).h(px(44.0 * s)).px(px(16.0 * s)).flex().items_center().rounded(px(14.0 * s)).whitespace_nowrap().when(on, |d| d.bg(rgb(CORAL)).text_color(rgb(GLASS)))
+        };
         let mut words = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(px(6.0 * s)).text_size(px(24.0 * s)).font_weight(FontWeight::SEMIBOLD);
         if t.off {
             words = words.child(div().font_weight(FontWeight::NORMAL).text_size(px(18.0 * s)).text_color(faint(0.7)).child("Suggestions are off here"));
         }
         if !t.word.is_empty() {
-            let on = t.chosen == Some(0);
-            words = words.child(chip(on).flex_none().border_1().border_color(rgb(CORAL)).child(ending(&t.word)));
+            words = words.child(chip(0).flex_none().border_1().border_color(rgb(CORAL)).child(ending(&t.word)));
         }
         for (i, w) in t.words.iter().enumerate() {
-            words = words.child(chip(t.chosen == Some(i + 1)).child(w.clone()));
+            words = words.child(chip(i + 1).child(w.clone()));
         }
         // Only while a mouse is over the keyboard. Not in a circle, or it would
         // look like the X button.
@@ -306,23 +385,25 @@ impl Render for Board {
             .hover(|d| d.bg(faint(0.16)).text_color(rgb(WHITE)))
             .active(|d| d.bg(faint(0.26)))
             .child("×")
-            .on_click(|_, _, _| {
-                let mut out = std::io::stdout();
-                let _ = out.write_all(b"x").and_then(|()| out.flush());
-            });
+            // As the button comes up, or that would land on whatever is behind.
+            .on_click(|_, _, _| say(Said::Click(Click::Close)));
         root = root.child(close).child(
-            div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB")).child(words).child(shoulder(s, "RB")),
+            div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB", Click::Along(false))).child(words).child(shoulder(s, "RB", Click::Along(true))),
         );
-        let hint = |name, color, does: &'static str| div().flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does);
+        let hint = |name, color, does: &'static str| {
+            div().id(does).h(px(36.0 * s)).px(px(10.0 * s)).rounded(px(12.0 * s)).hover(|d| d.bg(faint(0.14)).text_color(rgb(WHITE))).flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does)
+        };
+        let press = |d: Stateful<Div>, click| d.on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(click)));
         let capitals = if t.locked { "Capitals locked" } else { "Capitals" };
         root.child(
-            div().absolute().bottom(px(14.0 * s)).w_full().flex().justify_center().gap(px(24.0 * s)).text_size(px(17.0 * s)).text_color(faint(0.85)).children([
-                hint("A", (0x2f9e44, WHITE), if t.chosen.is_some() { "Select" } else { "Type" }),
-                hint("X", (0x2f7de1, WHITE), "Delete"),
-                hint("Y", (0xf6b91a, GLASS), "Space"),
-                hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }),
-                hint("Press left stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals),
-                hint("Menu", (GRAY, WHITE), "Enter"),
+            div().absolute().bottom(px(8.0 * s)).w_full().flex().justify_center().gap(px(4.0 * s)).text_size(px(17.0 * s)).text_color(faint(0.85)).children([
+                press(hint("A", (0x2f9e44, WHITE), if t.chosen.is_some() { "Select" } else { "Type" }), Click::Press),
+                // Held, it goes on deleting: the app sees the mouse button come up.
+                press(hint("X", (0x2f7de1, WHITE), "Delete"), Click::Delete(true)),
+                press(hint("Y", (0xf6b91a, GLASS), "Space"), Click::Space),
+                hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }).on_click(|_, _, _| say(Said::Click(Click::Back))),
+                press(hint("Press left stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals), Click::Capitals),
+                press(hint("Menu", (GRAY, WHITE), "Enter"), Click::Enter),
             ]),
         )
     }
@@ -363,6 +444,7 @@ fn open(typing: Typing, cx: &mut App) -> Option<impl Future<Output = Result<Wind
         inactive_frame_interval: None,
         ..Default::default()
     };
+    say(Said::At(near.screen, (x, y, x + w, y + h)));
     Some(cx.open_window(options, move |window, cx| {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
@@ -429,7 +511,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Typing, from_line, place, to_line};
+    use super::{Click, Said, Typing, from_line, from_said, place, said_line, to_line};
 
     #[test]
     fn what_to_show_survives_the_pipe() {
@@ -439,6 +521,11 @@ mod tests {
             assert_eq!(from_line(&to_line(&t)), Some(t));
         }
         assert_eq!(from_line("-"), None);
+        let clicks = [Click::Key(3, 12), Click::Word(4), Click::Press, Click::Space, Click::Enter, Click::Delete(true), Click::Delete(false), Click::Capitals, Click::Along(true), Click::Jump(2), Click::Back, Click::Close];
+        for s in clicks.map(Said::Click).into_iter().chain([Said::At(7, (-1920.0, 0.5, 3.0, 4.25))]) {
+            assert_eq!(from_said(&said_line(s)), Some(s));
+        }
+        assert!(["", "key 4 0", "key", "jump x"].iter().all(|l| from_said(l).is_none()));
     }
 
     #[test]

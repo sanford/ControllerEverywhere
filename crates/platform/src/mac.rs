@@ -24,6 +24,7 @@ unsafe extern "C" {
     static kAXTrustedCheckOptionPrompt: *const c_void;
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     fn CGEventSourceCreate(state: i32) -> *mut c_void;
+    fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     fn CGEventCreate(source: *const c_void) -> *mut c_void;
     fn CGEventGetLocation(event: *const c_void) -> Point;
     fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: Point, button: u32) -> *mut c_void;
@@ -283,6 +284,11 @@ impl Private {
         // SAFETY: a plain query.
         typing.then(|| unsafe { IsSecureEventInputEnabled() })
     }
+}
+
+/// Whether any mouse button is down.
+pub fn mouse_down() -> bool {
+    (0..3).any(|b| unsafe { CGEventSourceButtonState(0, b) })
 }
 
 pub fn near_pointer() -> Option<crate::Near> {

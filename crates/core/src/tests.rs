@@ -583,3 +583,40 @@ fn a_drag_ends_as_the_keyboard_opens_and_menu_is_enter() {
     push(&mut e, Button::North, 40);
     assert_eq!(e.take(), [Out::Tap(Tap::Enter), Out::Type(' ')]);
 }
+
+#[test]
+fn a_mouse_can_do_all_of_it() {
+    let (mut e, mut at) = (open(), 0);
+    let mut click = |e: &mut Engine, c| {
+        at += 1000;
+        e.clicked(c, ms(at));
+    };
+    for c in [Click::Capitals, Click::Key(0, 7), Click::Key(0, 8), Click::Space, Click::Key(1, 6), Click::Key(0, 4), Click::Press, Click::Delete(true), Click::Delete(false)] {
+        click(&mut e, c);
+    }
+    let sent = e.take();
+    assert_eq!(sent.iter().filter(|o| matches!(o, Out::Hold { .. })).count(), 2, "pressed and let go");
+    assert_eq!(text(sent), "Hi te");
+    assert_eq!(e.typing().unwrap().word, "te");
+    click(&mut e, Click::Word(9));
+    assert_eq!(e.take(), [], "there's no such word");
+    let want = e.typing().unwrap().words[1].clone();
+    click(&mut e, Click::Word(2));
+    assert_eq!(format!("te{}", text(e.take())), want + " ");
+    click(&mut e, Click::Jump(NUMBERS));
+    click(&mut e, Click::Press);
+    assert_eq!(typed(&mut e), "1");
+    // Held, it goes on, and closing lets go.
+    e.clicked(Click::Delete(true), ms(90_000));
+    assert!(e.click_held() && e.busy());
+    for t in 0..400 {
+        e.tick(ms(90_000 + t * 4));
+    }
+    assert!(e.take().iter().filter(|o| matches!(o, Out::Repeat(Hold::Backspace))).count() > 3);
+    e.clicked(Click::Along(true), ms(92_000));
+    e.clicked(Click::Close, ms(92_001));
+    assert!(e.typing().is_none() && !e.click_held());
+    assert_eq!(e.take(), [Out::Hold { what: Hold::Backspace, down: false }]);
+    e.clicked(Click::Key(0, 0), ms(92_002));
+    assert_eq!(e.take(), [], "it's closed");
+}
