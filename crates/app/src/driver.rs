@@ -7,6 +7,7 @@ use ce_core::{Engine, Hold, Input, Out};
 use ce_input::Controllers;
 use ce_platform::{Focus, Output, Quiet};
 
+use crate::games::Games;
 use crate::guard::Guard;
 use crate::keys::Keyboard;
 use crate::store::{self, Watch};
@@ -16,6 +17,8 @@ use crate::store::{self, Watch};
 pub struct Status {
     pub allowed: bool,
     pub paused: bool,
+    /// What it paused for by itself.
+    pub game: Option<String>,
     pub pads: Vec<String>,
     pub problem: Option<String>,
 }
@@ -40,7 +43,8 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         Ok(c) => c,
         Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
     };
-    let (mut watch, chosen) = Watch::new(store::path());
+    let (mut watch, mut chosen) = Watch::new(store::path());
+    let mut games = Games::new(store::path().with_file_name("games.json"));
     let (mut engine, mut output) = (Engine::new(chosen.settings()), Output::new());
     let mut held: Vec<Hold> = Vec::new();
     let start = Instant::now();
@@ -60,7 +64,8 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
                 }
             }
         }
-        if let Some(chosen) = watch.look() {
+        if let Some(new) = watch.look() {
+            chosen = new;
             engine.settings = chosen.settings();
         }
         let now = start.elapsed();
@@ -80,6 +85,12 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
             engine.click_ended(now);
         }
         engine.tick(now);
+        if engine.pads().next().is_some()
+            && let Some(pause) = games.look(engine.paused(), chosen.games)
+        {
+            engine.pause(pause, None);
+            engine.pad_ids().for_each(|pad| buzz(&pads, pad, pause));
+        }
         if engine.pads().next().is_some() {
             keyboard.ready();
         }
@@ -113,7 +124,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         if checked.elapsed() > Duration::from_secs(if allowed { 5 } else { 1 }) {
             (allowed, checked) = (dry || ce_platform::allowed(), Instant::now());
         }
-        let status = Status { allowed, paused: engine.paused(), pads: engine.pads().map(String::from).collect(), problem: None };
+        let status = Status { allowed, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), problem: None };
         if said.as_ref() != Some(&status) {
             // Windows gets its own controller navigation back whenever we're not driving.
             quiet.set(!status.paused && !status.pads.is_empty());
@@ -130,13 +141,17 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     }
 }
 
+/// One long buzz for off, a short one for on.
+fn buzz(pads: &Controllers, pad: ce_core::PadId, paused: bool) {
+    pads.rumble(pad, 0.5, if paused { 350 } else { 120 });
+}
+
 fn act(engine: &mut Engine, output: &mut Output, pads: &Controllers, allowed: bool, dry: bool) {
     for out in engine.take() {
         if let Out::Paused { pad, paused } = out {
             println!("{}", if paused { "paused" } else { "resumed" });
-            // One long buzz for off, a short one for on.
             if let Some(pad) = pad {
-                pads.rumble(pad, 0.5, if paused { 350 } else { 120 });
+                buzz(pads, pad, paused);
             }
         }
         if dry {

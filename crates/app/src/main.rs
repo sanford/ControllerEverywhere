@@ -6,6 +6,7 @@
 #![allow(non_snake_case)]
 
 mod driver;
+mod games;
 mod guard;
 mod keys;
 mod settings;

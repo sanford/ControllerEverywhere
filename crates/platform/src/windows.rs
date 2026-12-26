@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use ce_core::{Hold, Tap};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW};
-use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW};
+use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -350,6 +351,70 @@ pub fn near((x, y): (i32, i32)) -> Option<crate::Near> {
         let (w, m) = (info.rcWork, info.rcMonitor);
         Some(crate::Near { screen: screen as u64, at: (v(x), v(y)), global: (x, y), room: (v(w.left), v(w.top), v(w.right), v(w.bottom)), height: v(m.bottom - m.top) })
     }
+}
+
+/// The program in front. It's asked only where it's installed, which games that
+/// guard against cheating allow. `None` when there's none, or it won't say.
+pub fn front() -> Option<crate::Front> {
+    // SAFETY: plain queries, with room for what they give and its size, and the
+    // process is closed again.
+    unsafe {
+        let window = GetForegroundWindow();
+        let mut process = 0;
+        if window.is_null() || GetWindowThreadProcessId(window, &mut process) == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let (mut path, mut length) = ([0u16; 1024], 1024);
+        let known = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut length) != 0;
+        CloseHandle(handle);
+        if !known {
+            return None;
+        }
+        let path = std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+        let (mut w, mut info): (_, MONITORINFO) = (std::mem::zeroed(), std::mem::zeroed());
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let s = &mut info;
+        // Maximized windows reach past the edges, but keep a title bar.
+        let fills = GetWindowRect(window, &mut w) != 0
+            && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), s) != 0
+            && w.left <= s.rcMonitor.left
+            && w.top <= s.rcMonitor.top
+            && w.right >= s.rcMonitor.right
+            && w.bottom >= s.rcMonitor.bottom
+            && GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION;
+        Some(crate::Front { process, path, fills, game: false })
+    }
+}
+
+/// Folders games are installed in, beyond the ones known by name: GOG's.
+pub fn game_folders() -> Vec<std::path::PathBuf> {
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let mut found = Vec::new();
+    // SAFETY: names that end in zero, buffers with their sizes, and a key that's
+    // closed again.
+    unsafe {
+        let mut games: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, wide(r"SOFTWARE\GOG.com\Games").as_ptr(), 0, KEY_READ | KEY_WOW64_32KEY, &mut games) != 0 {
+            return found;
+        }
+        for i in 0.. {
+            let (mut name, mut length) = ([0u16; 256], 256);
+            if RegEnumKeyExW(games, i, name.as_mut_ptr(), &mut length, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
+                break;
+            }
+            let (mut path, mut size) = ([0u16; 1024], 2048);
+            if RegGetValueW(games, name.as_ptr(), wide("path").as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), path.as_mut_ptr().cast(), &mut size) == 0 {
+                let end = path.iter().position(|c| *c == 0).unwrap_or(path.len());
+                found.push(String::from_utf16_lossy(&path[..end]).into());
+            }
+        }
+        RegCloseKey(games);
+    }
+    found
 }
 
 /// Keeps a window from ever taking focus, even when it's clicked.

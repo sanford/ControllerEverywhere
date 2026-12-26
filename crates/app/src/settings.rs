@@ -44,7 +44,7 @@ impl Opener {
 /// Easy to hit with a stick.
 const BIG: Pixels = px(44.0);
 /// Everything fits without scrolling.
-pub const HEIGHT: f32 = 880.0;
+pub const HEIGHT: f32 = 928.0;
 
 struct Row {
     name: &'static str,
@@ -132,6 +132,11 @@ impl SettingsWindow {
         self.save(cx);
     }
 
+    fn games(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.chosen.games = on;
+        self.save(cx);
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         self.problem = self.chosen.save(&self.path).err().map(|e| format!("Couldn't save: {e}"));
         cx.notify();
@@ -189,6 +194,7 @@ impl Render for SettingsWindow {
                 me.set(i, *(r.get)(&mut first), window, cx);
             }
             me.suggest(first.suggest, cx);
+            me.games(first.games, cx);
         }));
         let buttons = BUTTONS.iter().map(|(button, does)| {
             div().flex().gap_4().py_2().border_b_1().border_color(cx.theme().border).child(div().w(px(160.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(*button)).child(div().text_color(quiet).child(*does))
@@ -213,8 +219,9 @@ impl Render for SettingsWindow {
                 })))
         };
         let suggest = switch("suggest", "Suggest words as you type", self.chosen.suggest, Self::suggest, cx);
+        let games = switch("games", "Pause for games", self.chosen.games, Self::games, cx);
         let at_login = self.at_login.map(|on| switch("at-login", "Start when you sign in", on, Self::start_at_login, cx));
-        let switches = div().mt(px(-6.0)).flex().flex_col().gap_1().children(at_login).child(suggest);
+        let switches = div().mt(px(-6.0)).flex().flex_col().gap_1().children(at_login).child(games).child(suggest);
         div()
             .id("settings")
             .track_focus(&self.focus)
@@ -363,6 +370,8 @@ mod tests {
         }
         click(cx, "Suggest words as you type");
         assert!(!Chosen::load(&path).suggest);
+        click(cx, "Pause for games");
+        assert!(!Chosen::load(&path).games);
         click(cx, "Reset to Defaults");
         assert_eq!(Chosen::load(&path), Chosen::default());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

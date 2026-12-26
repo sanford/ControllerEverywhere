@@ -34,4 +34,15 @@ pub struct Focused {
     pub text: Option<(i32, i32)>,
 }
 
-pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, float, let_front, mouse_down, move_window, near, near_pointer, prepare, release, started, stay_responsive};
+/// The app in front. On a Mac, `path` is the .app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Front {
+    pub process: u32,
+    pub path: std::path::PathBuf,
+    /// It covers its whole screen, with no menu bar or taskbar.
+    pub fills: bool,
+    /// It says it's a game. Only Mac apps say.
+    pub game: bool,
+}
+
+pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, float, front, game_folders, let_front, mouse_down, move_window, near, near_pointer, prepare, release, started, stay_responsive};

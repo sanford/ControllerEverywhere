@@ -45,6 +45,8 @@ fn says(s: &Status) -> String {
         "Needs Accessibility permission in System Settings".into()
     } else if s.pads.is_empty() {
         "No controller connected".into()
+    } else if let Some(game) = s.game.as_ref().filter(|_| s.paused) {
+        format!("Paused for {game}")
     } else {
         format!("{}: {}", if s.paused { "Paused" } else { "On" }, s.pads.join(", "))
     }
@@ -56,7 +58,7 @@ impl Tray {
         let s = Status { allowed: true, ..Default::default() };
         let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit ControllerEverywhere", true, None));
         let settings = MenuItem::new("Settings…", true, None);
-        let hint = MenuItem::new("Back + Start pauses and resumes", false, None);
+        let hint = MenuItem::new("View + Menu pauses and resumes", false, None);
         let menu = Menu::new();
         menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
         let (pause_id, settings_id, quit_id) = (pause.id().clone(), settings.id().clone(), quit.id().clone());

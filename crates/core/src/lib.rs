@@ -240,6 +240,10 @@ impl Engine {
         self.pads.values().map(|p| p.name.as_str())
     }
 
+    pub fn pad_ids(&self) -> impl Iterator<Item = PadId> {
+        self.pads.keys().copied()
+    }
+
     /// What's held down now, for whoever has to let go if this can't.
     pub fn held(&self) -> impl Iterator<Item = Hold> {
         self.held.keys().copied()

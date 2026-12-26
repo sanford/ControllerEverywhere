@@ -17,11 +17,13 @@ pub struct Chosen {
     pub dead_zone: f32,
     /// Words, while typing.
     pub suggest: bool,
+    /// Pause by itself while a game is in front.
+    pub games: bool,
 }
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true }
+        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true, games: true }
     }
 }
 

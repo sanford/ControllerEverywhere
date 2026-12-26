@@ -37,6 +37,11 @@ unsafe extern "C" {
     fn CGGetDisplaysWithPoint(at: Point, max: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGMainDisplayID() -> u32;
     fn CGDisplayBounds(display: u32) -> Rect;
+    static kCGWindowLayer: *const c_void;
+    static kCGWindowOwnerPID: *const c_void;
+    static kCGWindowBounds: *const c_void;
+    fn CGWindowListCopyWindowInfo(options: u32, relative_to: u32) -> *const c_void;
+    fn CGRectMakeWithDictionaryRepresentation(dictionary: *const c_void, rect: *mut Rect) -> bool;
 }
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
@@ -49,6 +54,16 @@ unsafe extern "C" {
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFDictionaryCreate(alloc: *const c_void, keys: *const *const c_void, values: *const *const c_void, n: isize, k: *const c_void, v: *const c_void) -> *const c_void;
     fn CFRelease(object: *const c_void);
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, i: isize) -> *const c_void;
+    fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFNumberGetValue(number: *const c_void, kind: isize, value: *mut c_void) -> bool;
+    fn CFURLCreateFromFileSystemRepresentation(alloc: *const c_void, path: *const u8, length: isize, folder: bool) -> *const c_void;
+    fn CFBundleCopyInfoDictionaryForURL(url: *const c_void) -> *const c_void;
+    fn CFStringCreateWithBytes(alloc: *const c_void, bytes: *const u8, length: isize, encoding: u32, external: bool) -> *const c_void;
+    fn CFStringGetCString(string: *const c_void, buffer: *mut std::ffi::c_char, size: isize, encoding: u32) -> bool;
+    fn CFGetTypeID(object: *const c_void) -> usize;
+    fn CFStringGetTypeID() -> usize;
 }
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {}
@@ -340,6 +355,86 @@ pub unsafe fn move_window(view: *mut c_void, near: &crate::Near, (x, y, _, _): (
         let to = Point { x: on.origin.x + x as f64, y: main.size.y - (on.origin.y + y as f64) };
         set(window, sel_registerName(c"setFrameTopLeftPoint:".as_ptr()), to);
     }
+}
+
+/// The app whose window is on top, by the list of windows, which needs no
+/// permission and is always up to date.
+pub fn front() -> Option<crate::Front> {
+    const ON_SCREEN: u32 = 1;
+    const MENU_BAR: i32 = 24;
+    let mut windows = Vec::new();
+    // SAFETY: the keys and types are the documented ones, whatever is missing is
+    // skipped, and the list outlives what's read from it.
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN, 0);
+        if list.is_null() {
+            return None;
+        }
+        for i in 0..CFArrayGetCount(list) {
+            let w = CFArrayGetValueAtIndex(list, i);
+            let number = |key| {
+                let (n, mut v) = (CFDictionaryGetValue(w, key), 0i32);
+                (!n.is_null() && CFNumberGetValue(n, 3, (&raw mut v).cast())).then_some(v)
+            };
+            let (at, mut r) = (CFDictionaryGetValue(w, kCGWindowBounds), Rect::default());
+            if let (Some(layer), Some(pid)) = (number(kCGWindowLayer), number(kCGWindowOwnerPID))
+                && !at.is_null()
+                && CGRectMakeWithDictionaryRepresentation(at, &mut r)
+            {
+                windows.push((layer, pid, r));
+            }
+        }
+        CFRelease(list);
+    }
+    // Some apps keep a window of a dot or so.
+    let (_, pid, r) = *windows.iter().find(|(layer, _, r)| *layer == 0 && r.size.x > 100.0 && r.size.y > 100.0)?;
+    let middle = Point { x: r.origin.x + r.size.x / 2.0, y: r.origin.y + r.size.y / 2.0 };
+    let (mut id, mut n) = (0, 0);
+    // SAFETY: room for the one display asked for.
+    let screen = unsafe { (CGGetDisplaysWithPoint(middle, 1, &mut id, &mut n) == 0 && n > 0).then(|| CGDisplayBounds(id)) };
+    let fills = screen.is_some_and(|s| {
+        let bar = windows.iter().any(|(layer, _, b)| *layer == MENU_BAR && b.size.x >= s.size.x && b.origin.x == s.origin.x && (b.origin.y - s.origin.y).abs() < 1.0);
+        // Beside a camera, full screen starts a little lower.
+        !bar && r.size.x >= s.size.x && r.size.y >= s.size.y - 40.0
+    });
+    let mut path = [0u8; 4096];
+    // SAFETY: a buffer and its length.
+    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    let path = std::path::Path::new(std::str::from_utf8(path.get(..usize::try_from(length).ok().filter(|n| *n > 0)?)?).ok()?);
+    // The outermost .app, since some have others inside.
+    let path = path.ancestors().filter(|p| p.extension().is_some_and(|e| e == "app")).last().unwrap_or(path).to_path_buf();
+    Some(crate::Front { process: pid as u32, game: says_game(&path), path, fills })
+}
+
+fn says_game(app: &std::path::Path) -> bool {
+    const UTF8: u32 = 0x0800_0100;
+    let path = app.as_os_str().as_encoded_bytes();
+    let key = b"LSApplicationCategoryType";
+    let mut text = [0 as std::ffi::c_char; 128];
+    // SAFETY: made and let go here, with nothing used that's null or of another type.
+    unsafe {
+        let url = CFURLCreateFromFileSystemRepresentation(std::ptr::null(), path.as_ptr(), path.len() as isize, true);
+        if url.is_null() {
+            return false;
+        }
+        let info = CFBundleCopyInfoDictionaryForURL(url);
+        CFRelease(url);
+        if info.is_null() {
+            return false;
+        }
+        let key = CFStringCreateWithBytes(std::ptr::null(), key.as_ptr(), key.len() as isize, UTF8, false);
+        let kind = CFDictionaryGetValue(info, key);
+        let read = !kind.is_null() && CFGetTypeID(kind) == CFStringGetTypeID() && CFStringGetCString(kind, text.as_mut_ptr(), text.len() as isize, UTF8);
+        CFRelease(key);
+        CFRelease(info);
+        // "public.app-category.games", or a kind of them, such as "puzzle-games".
+        read && std::ffi::CStr::from_ptr(text.as_ptr()).to_bytes().ends_with(b"games")
+    }
+}
+
+/// Folders games are installed in, beyond the ones known by name.
+pub fn game_folders() -> Vec<std::path::PathBuf> {
+    Vec::new()
 }
 
 /// Lets go of something another process left held.
