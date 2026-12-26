@@ -1043,11 +1043,11 @@ dependencies = [
 
 [[package]]
 name = "ce-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ce-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ce-core",
  "nusb",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "ce-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ce-core",
  "libc",
@@ -1246,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "controller-everywhere"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "ce-core",

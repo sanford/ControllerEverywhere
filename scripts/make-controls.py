@@ -17,11 +17,11 @@ BODY = ("M600 232 H470 C410 232 372 262 354 322 C330 402 306 492 306 556 C306 61
 SIDES = [
     ("Left trigger", "Slow the pointer", [(400, 168), (374, 142), (LEFT, 142)]),
     ("LB", "Back", [(382, 214), (LEFT, 214)]),
-    ("Left stick", "Move the pointer", [(436, 320), (LEFT, 320)]),
+    ("Left stick", "Pointer. Press to type", [(436, 320), (LEFT, 320)]),
     ("D-pad", "Arrow keys", [(494, 438), (LEFT, 438)]),
     ("Right trigger", "Click, or hold to drag", [(800, 168), (826, 142), (RIGHT, 142)]),
     ("RB", "Forward", [(818, 214), (RIGHT, 214)]),
-    ("Y", "Nothing yet. Typing is next", [(779, 267), (RIGHT, 267)]),
+    ("Y", "Space, while typing", [(779, 267), (RIGHT, 267)]),
     ("B", "Right-click", [(824, 320), (RIGHT, 320)]),
     ("A", "Click, or hold to drag", [(779, 374), (RIGHT, 374)]),
     ("X", "Enter", [(718, 342), (718, 392), (754, 428), (RIGHT, 428)]),

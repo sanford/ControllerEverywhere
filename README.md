@@ -7,7 +7,7 @@
 
 <p align="center">Use your whole computer with a game controller.<br>Made for the couch, and for anyone who finds a mouse painful or hard to use.<br><a href="https://www.controllereverywhere.com">www.controllereverywhere.com</a></p>
 
-Pick up a controller and the left stick moves the pointer, A clicks, and the right stick scrolls, in every app. It's free and open source, for macOS and Windows.
+Pick up a controller and the left stick moves the pointer, A clicks, and the right stick scrolls, in every app. Press the left stick and you can type, too. It's free and open source, for macOS and Windows.
 
 <p align="center">
   <picture>
@@ -16,7 +16,11 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
   </picture>
 </p>
 
-> **Early days.** Pointing, clicking, scrolling and a few keys work. On-screen typing is next.
+<p align="center">
+  <img src="docs/images/keys-letters.png" width="760" alt="The on-screen keyboard: the alphabet in two rows with H lit, numbers and symbols below, and above them the letters typed so far, th, with the suggestions the, that, this and that's">
+</p>
+
+> **Early days.** Pointing, clicking, scrolling and typing work. Noticing games by itself and changing the buttons don't yet.
 
 ## Install
 
@@ -31,15 +35,18 @@ Settings opens the first time you start it. Turn on **Start when you sign in** t
 
 **To remove it** on Windows, uninstall it in Settings › Apps, which removes its settings too. On a Mac, turn off Start when you sign in, quit it, and drag it to the Trash.
 
-**To update,** install the newer version over the old one. Your settings stay.
+**To update,** quit it from its icon in the tray or menu bar, then install the newer version over the old one. Your settings stay.
 
 ## What it does
 
 - **Works in any app.** It moves the real pointer and presses real keys, so apps need no support for controllers.
+- **Types, with nothing to learn.** The alphabet, numbers and symbols are all on screen. Move to a letter and press A.
+- **Suggests words.** Finish a long word in a few presses, or fix a slip. Nothing you type changes unless you select a suggestion, and there are none in password boxes.
 - **Slows down for small targets.** Hold the left trigger for precise pointing. Hold the stick all the way over to cross a big screen quickly.
 - **Fits your hands.** Set the pointer, scrolling and slow speeds, and how far a stick has to move before it counts. That last one helps with worn sticks and shaky hands. Every setting has big buttons you can press with the controller itself.
 - **Gets out of the way.** Press View and Menu together to pause it, and again to resume. The controller buzzes to tell you.
 - **Never leaves a button stuck.** If the app crashes with something held down, a small second process lets go of it.
+- **Keeps what you type to itself.** Suggestions come from a word list inside the app. Nothing you type is saved or sent anywhere.
 - **Stays quiet.** It lives in the menu bar or tray, and settings use nothing while they're closed.
 
 ## For people with disabilities
@@ -52,7 +59,7 @@ If a mouse is painful or hard to control, a controller may suit you better. It m
 
 Before you count on it:
 
-- **It can't type yet.** Use it alongside dictation or an on-screen keyboard.
+- **Typing is new,** and slower than a keyboard. Dictation works well alongside it.
 - **Buttons can't be changed yet,** so you need to reach both sticks and most of the buttons. One-handed use isn't there yet.
 - **It hasn't been tried with adaptive controllers,** such as the Xbox Adaptive Controller.
 
@@ -72,6 +79,7 @@ These are the names on an Xbox controller. On a PlayStation or Switch controller
 | Control | Does |
 |---|---|
 | Left stick | Moves the pointer. Hold it all the way over to go faster |
+| Press the left stick | Opens the keyboard, and closes it |
 | Right stick | Scrolls |
 | A, or right trigger | Clicks. Hold to drag |
 | B | Right-clicks |
@@ -83,7 +91,27 @@ These are the names on an Xbox controller. On a PlayStation or Switch controller
 | View (Back) | Escape |
 | Menu (Start) | Start menu, or Spotlight on a Mac |
 | View + Menu | Pauses and resumes |
-| Y | Nothing yet. It's kept for typing |
+| Y | Nothing yet, except while typing |
+
+### While you're typing
+
+Click into a text box, then press the left stick.
+
+| Control | Does |
+|---|---|
+| Left stick or D-pad | Moves between letters |
+| A | Types the letter, or selects the word |
+| X | Deletes. Hold to keep going |
+| Y | Space |
+| B | Back from the words, then closes the keyboard |
+| LB and RB | Move along the suggestions. So does going up from the top row |
+| LT and RT | Jump to numbers and symbols, and back |
+| Press the right stick | A capital, or a rarer symbol. Hold for caps lock |
+| Right stick | Scrolls, as always |
+| Menu | Enter |
+| Hold View, and push the right stick | Moves the keyboard |
+
+After you select a word, the space comes by itself with the next one. You can also click any of it with a mouse, and drag it out of the way.
 
 On Windows, click the tray icon for settings and right-click it for the menu. On a Mac, both are in the menu bar icon.
 
@@ -93,15 +121,15 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 - **On a Mac,** allow it in System Settings › Privacy & Security › Accessibility. macOS asks the first time.
 - **On Windows,** it can't yet work in admin prompts, or in programs run as administrator. We've tested a way to do admin prompts, and it's on the way.
 - **Controllers:** used so far with an Xbox Elite 2 on Windows. Others that [SDL](https://www.libsdl.org) knows should work. If yours doesn't, please open an issue.
+- **Suggestions** are in English for now. You can turn them off in settings.
 - **Linux** is planned.
 
 ## What's next
 
-1. Typing with the sticks, from a ring of letters around the pointer
+1. Changing what each button does, with layouts for one hand
 2. Stepping aside by itself when a game starts
 3. Admin prompts on Windows
-4. Changing what each button does
-5. Linux
+4. Linux
 
 The whole plan, with how each part is tested, is in [docs/PLAN.md](docs/PLAN.md).
 
@@ -137,4 +165,6 @@ The installers are made as part of a release. [docs/RELEASING.md](docs/RELEASING
 
 ## License
 
-[AGPL-3.0](LICENSE). Made by [Awesome Machinery](https://www.awesomemachinery.com).
+[AGPL-3.0](LICENSE). The word list is made from other people's work, under licenses of its own: [LICENSES/words.txt](LICENSES/words.txt).
+
+Made by [Awesome Machinery](https://www.awesomemachinery.com).
