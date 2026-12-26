@@ -1,10 +1,12 @@
 //! The keyboard on the screen: a second copy of this program, which only draws.
 //!
-//! It never takes focus and clicks go through it. The app starts it once there's
+//! It never takes focus, even when its X is clicked, which it says on its
+//! output. The app starts it once there's
 //! a controller, so it opens at once, and tells it what to show a line at a time.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
@@ -33,6 +35,8 @@ impl Line {
 #[derive(Default)]
 pub struct Keyboard {
     child: Option<(Child, Arc<Line>)>,
+    /// Its X was clicked.
+    closed: Arc<AtomicBool>,
     tried: Option<Instant>,
     shown: Option<Typing>,
 }
@@ -46,7 +50,7 @@ impl Keyboard {
         self.tried = Some(Instant::now());
         let child = std::env::current_exe().and_then(|exe| {
             let mut c = Command::new(exe);
-            c.arg("--keys").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            c.arg("--keys").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
             ce_platform::detach(&mut c);
             c.spawn()
         });
@@ -55,6 +59,14 @@ impl Keyboard {
             Err(e) => return eprintln!("no keyboard: {e}"),
         };
         let Some(mut pipe) = child.stdin.take() else { return };
+        if let Some(mut said) = child.stdout.take() {
+            let closed = self.closed.clone();
+            std::thread::spawn(move || {
+                while said.read_exact(&mut [0]).is_ok() {
+                    closed.store(true, Relaxed);
+                }
+            });
+        }
         let line = Arc::new(Line::default());
         let from = line.clone();
         std::thread::spawn(move || {
@@ -74,7 +86,7 @@ impl Keyboard {
         self.child = Some((child, line));
     }
 
-    /// Whether it can be seen, if it's wanted.
+    /// Whether it's there, if it's wanted. False too once someone closes it.
     pub fn show(&mut self, typing: Option<Typing>) -> bool {
         if let Some((child, _)) = &mut self.child
             && !matches!(child.try_wait(), Ok(None))
@@ -85,6 +97,10 @@ impl Keyboard {
             self.shown = None;
             return typing.is_none();
         };
+        // One from before it opened is about the last time.
+        if self.closed.swap(false, Relaxed) && typing.is_some() && self.shown.is_some() {
+            return false;
+        }
         if self.shown == typing {
             return true;
         }
@@ -198,7 +214,7 @@ impl Render for Board {
         }
         let (t, s, light, flash) = (&self.typing, self.scale, self.light, self.flash);
         let faint = |a: f32| rgb(WHITE).alpha(a);
-        let mut root = div().relative().size_full().rounded(px(26.0 * s)).bg(rgb(GLASS).alpha(0.93)).border_1().border_color(faint(0.22)).text_color(rgb(WHITE));
+        let mut root = div().relative().size_full().rounded(px(26.0 * s)).bg(rgb(GLASS).alpha(0.97)).border_1().border_color(faint(0.22)).text_color(rgb(WHITE));
         if t.chosen.is_none() {
             let (w, h) = ((ACROSS - 8.0 + 6.0 * flash) * s, (DOWN - 4.0 + 6.0 * flash) * s);
             let (x, y) = ((SIDE + ACROSS * (light.0 + 0.5)) * s, (TOP + DOWN * (light.1 + 0.5)) * s);
@@ -238,13 +254,37 @@ impl Render for Board {
         }
         if !t.word.is_empty() {
             let on = t.chosen == Some(0);
-            words = words.child(chip(on).flex_none().border_1().border_color(if on { rgb(CORAL).into() } else { faint(0.4) }).child(ending(&t.word)));
+            words = words.child(chip(on).flex_none().border_1().border_color(if on { rgb(CORAL) } else { faint(0.4) }).child(ending(&t.word)));
         }
         for (i, w) in t.words.iter().enumerate() {
             words = words.child(chip(t.chosen == Some(i + 1)).child(w.clone()));
         }
-        root = root.child(
-            div().absolute().top(px(14.0 * s)).left_0().w_full().h(px(52.0 * s)).px(px(16.0 * s)).flex().items_center().gap(px(12.0 * s)).child(button(s, "LB", (GRAY, WHITE))).child(words).child(button(s, "RB", (GRAY, WHITE))),
+        // For a mouse. Not in a circle, or it would look like the X button.
+        let close = div()
+            .id("close")
+            .absolute()
+            .top(px(21.0 * s))
+            .right(px(8.0 * s))
+            .size(px(38.0 * s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(12.0 * s))
+            .text_size(px(30.0 * s))
+            .line_height(px(30.0 * s))
+            .pb(px(4.0 * s))
+            .text_color(faint(0.75))
+            .hover(|d| d.bg(faint(0.16)).text_color(rgb(WHITE)))
+            .active(|d| d.bg(faint(0.26)))
+            .child("×")
+            .on_click(|_, _, _| {
+                let mut out = std::io::stdout();
+                let _ = out.write_all(b"x").and_then(|()| out.flush());
+            });
+        // The bumpers match, a little outside the letters, and the X has the corner.
+        let edge = 54.0;
+        root = root.child(close).child(
+            div().absolute().top(px(14.0 * s)).left(px(edge * s)).w(px((WIDTH - 2.0 * edge) * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(button(s, "LB", (GRAY, WHITE))).child(words).child(button(s, "RB", (GRAY, WHITE))),
         );
         let hint = |name, color, does: &'static str| div().flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does);
         let capitals = if t.locked { "Capitals locked" } else { "Capitals" };

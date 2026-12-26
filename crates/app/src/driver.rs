@@ -86,7 +86,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         }
         pointer = at;
         if !keyboard.show(typing) {
-            // Nobody can type with a keyboard they can't see.
+            // Nobody can type with a keyboard they can't see, or have closed.
             engine.stop_typing();
         }
         // Told of a press before it's sent, and of a release after, so dying

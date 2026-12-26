@@ -10,6 +10,7 @@ use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Marks what we send, so our own hook could tell it apart.
@@ -32,6 +33,40 @@ fn keyboard(vk: u16, down: bool) -> INPUT {
     let extended = if scan & 0xff00 != 0 || matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_LWIN) { KEYEVENTF_EXTENDEDKEY } else { 0 };
     let flags = extended | if down { 0 } else { KEYEVENTF_KEYUP };
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan as u16 & 0xff, dwFlags: flags, time: 0, dwExtraInfo: OURS } } }
+}
+
+/// The key that types this in the program in front, with Shift if it needs it.
+fn keys_for(c: char) -> Option<Vec<INPUT>> {
+    let unit = u16::try_from(c as u32).ok()?;
+    // SAFETY: plain questions, and the buffers outlive them.
+    unsafe {
+        let layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut()));
+        // Chinese, Japanese and Korean input would make something else of it,
+        // and Caps Lock would swap the capitals.
+        if matches!(layout as usize & 0x3ff, 0x04 | 0x11 | 0x12) || GetKeyState(VK_CAPITAL as i32) & 1 != 0 {
+            return None;
+        }
+        let [vk, with] = VkKeyScanExW(unit, layout).to_le_bytes();
+        if with > 1 {
+            return None;
+        }
+        let scan = MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, layout) as u16;
+        let mut state = [0u8; 256];
+        state[VK_SHIFT as usize] = if with == 1 { 0x80 } else { 0 };
+        // Not one that waits for the next letter, as ^ does on some. The 4
+        // leaves whatever is waiting alone.
+        let mut typed = [0u16; 4];
+        if scan == 0 || ToUnicodeEx(vk as u32, scan as u32, state.as_ptr(), typed.as_mut_ptr(), 4, 4, layout) != 1 || typed[0] != unit {
+            return None;
+        }
+        let key = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk as u16, wScan: scan, dwFlags: up, time: 0, dwExtraInfo: OURS } } };
+        let mut keys = vec![key(0), key(KEYEVENTF_KEYUP)];
+        if with == 1 {
+            keys.insert(0, keyboard(VK_SHIFT, true));
+            keys.push(keyboard(VK_SHIFT, false));
+        }
+        Some(keys)
+    }
 }
 
 fn hold_input(what: Hold, down: bool) -> INPUT {
@@ -137,11 +172,16 @@ impl Output {
         }
     }
 
-    /// By what it is, so any keyboard layout will do.
+    /// As the key for it if there is one, since shortcuts look for that, or
+    /// else by what it is, so any keyboard layout will do.
     pub fn type_char(&mut self, c: char) {
         if c == ' ' {
             // The real key, which also presses buttons and plays videos.
             send(&[keyboard(VK_SPACE, true), keyboard(VK_SPACE, false)]);
+            return;
+        }
+        if let Some(keys) = keys_for(c) {
+            send(&keys);
             return;
         }
         let key = |unit, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: KEYEVENTF_UNICODE | up, time: 0, dwExtraInfo: OURS } } };
@@ -238,19 +278,29 @@ pub fn near_pointer() -> Option<crate::Near> {
     }
 }
 
-/// Lets clicks through a window and keeps it from ever taking focus. `hwnd` is
-/// a live window of this thread's.
+/// Keeps a window from ever taking focus, even when it's clicked. `hwnd` is a
+/// live window of this thread's.
 pub fn float(hwnd: *mut core::ffi::c_void) {
     // SAFETY: as above.
     unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE) as isize;
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | (WS_EX_LAYERED | WS_EX_NOACTIVATE) as isize;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
         SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         // GPUI leaves a title bar style on, which draws a thin line along the top.
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(WS_CAPTION as isize) | WS_POPUP as isize;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
         SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        // GPUI asks to be brought to the front by a click, whatever its style.
+        SetWindowSubclass(hwnd, Some(unfocused), 1, 0);
     }
+}
+
+unsafe extern "system" fn unfocused(hwnd: *mut core::ffi::c_void, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if message == WM_MOUSEACTIVATE {
+        return MA_NOACTIVATE as LRESULT;
+    }
+    // SAFETY: what Windows handed over, handed on.
+    unsafe { DefSubclassProc(hwnd, message, w, l) }
 }
 
 /// Lets go of something another process left held.
