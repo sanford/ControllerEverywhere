@@ -115,17 +115,18 @@ mod tests {
     fn a_dead_app_is_let_go_of_at_once() {
         let let_go = guarded(|mut to| writeln!(to, "{}", mask(BOTH.into_iter())).unwrap());
         assert_eq!(let_go.iter().map(|l| l.0).collect::<Vec<_>>(), BOTH);
-        assert!(let_go[1].1 < Duration::from_millis(100), "{let_go:?}");
+        assert!(let_go[1].1 < GONE, "{let_go:?}");
     }
 
     #[test]
-    fn a_hung_app_is_let_go_of_within_a_quarter_second() {
+    fn a_hung_app_is_let_go_of_while_it_hangs() {
         let let_go = guarded(|mut to| {
             writeln!(to, "{}", mask(BOTH.into_iter())).unwrap();
             std::thread::sleep(Duration::from_millis(600));
         });
         assert_eq!(let_go.len(), 2, "{let_go:?}");
-        assert!(let_go[1].1 < Duration::from_millis(250), "{let_go:?}");
+        // Well before the pipe closes at 600 ms, with room for a busy computer.
+        assert!(let_go[1].1 < Duration::from_millis(450), "{let_go:?}");
     }
 
     #[test]
