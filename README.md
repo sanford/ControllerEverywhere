@@ -51,7 +51,7 @@ Settings opens the first time you start it. Turn on **Start when you sign in** t
 
 ## For people with disabilities
 
-If a mouse is painful or hard to control, a controller may suit you better. It may help with repetitive strain, arthritis, a tremor, or limited strength or reach. You can hold it in your lap, in bed or in a wheelchair, with no desk and no reaching.
+If a mouse is a challenge to control, a controller may suit you better. It may help with repetitive strain, arthritis, a tremor, or limited strength or reach. You can hold it in your lap, in bed or in a wheelchair, with no desk and no reaching.
 
 - **Ignore movements you didn't mean.** Raise the stick dead zone until small ones don't count.
 - **Slow everything down.** The pointer, scrolling and slow speeds each have their own setting.
