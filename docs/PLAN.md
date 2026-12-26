@@ -361,7 +361,7 @@ Known limit to document: software that can create a virtual controller could sti
 
 ## Next
 
-**Building the real app since 2026-12-26**, Mac and Windows first, in this order: pointer, clicks and scrolling with a menu bar or tray icon (built, being tried by hand); installers, settings and starting at sign-in (built; installing, replacing a running copy and uninstalling tried on Windows, unsigned); then a signed v0.1.0, petals that type, updates, game detection and admin prompts.
+**Building the real app since 2026-12-26**, Mac and Windows first, in this order: pointer, clicks and scrolling with a menu bar or tray icon (built, being tried by hand); installers, settings and starting at sign-in (built; installing, replacing a running copy and uninstalling tried on Windows, unsigned); a signed v0.1.0 (published 2026-12-26); then petals that type, updates, game detection and admin prompts.
 
 **Admin prompts are a separate, optional install:** a switch in settings, "Work at admin prompts", puts a small signed helper in Program Files after one admin prompt. The app itself never needs admin rights.
 

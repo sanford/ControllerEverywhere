@@ -16,16 +16,16 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
   </picture>
 </p>
 
-> **Early days.** Pointing, clicking, scrolling and a few keys work. On-screen typing is next. The first release isn't out yet, so for now you [build it yourself](#build-it).
+> **Early days.** Pointing, clicking, scrolling and a few keys work. On-screen typing is next.
 
 ## Install
 
-The first release is being prepared. When it's out, you'll find it on the [releases page](https://github.com/sanford/ControllerEverywhere/releases):
-
 | | Download | To install |
 |---|---|---|
-| **Windows** | `ControllerEverywhere-Setup.exe` | Run it. It installs just for you, with no administrator rights |
-| **macOS 13 or later**, Apple silicon | `ControllerEverywhere.dmg` | Open it, and drag the app to Applications |
+| **Windows** | [ControllerEverywhere-Setup.exe](https://github.com/sanford/ControllerEverywhere/releases/latest/download/ControllerEverywhere-Setup.exe) | Run it. It installs just for you, with no administrator rights |
+| **macOS 13 or later**, Apple silicon | [ControllerEverywhere.dmg](https://github.com/sanford/ControllerEverywhere/releases/latest/download/ControllerEverywhere.dmg) | Open it, and drag the app to Applications |
+
+Both are signed by Awesome Machinery, LLC. It's new, so Windows may still say it doesn't recognize it.
 
 Settings opens the first time you start it. Turn on **Start when you sign in** there, and the controller is ready whenever the computer is.
 
