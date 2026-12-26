@@ -1,7 +1,7 @@
 //! The icon in the menu bar, or the Windows tray, and its menu.
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::driver::Status;
 
@@ -13,6 +13,7 @@ pub struct Tray {
 
 pub enum Chosen {
     Pause,
+    Settings,
     Quit,
 }
 
@@ -24,7 +25,7 @@ macro_rules! drawing {
 }
 
 /// The controller: smiling when driving, with pause bars for eyes when paused,
-/// and no smile with none connected.
+/// and grey, or an outline on a Mac, with none connected.
 fn picture(s: &Status) -> Icon {
     let off = s.pads.is_empty() || !s.allowed;
     let (side, rgba) = if cfg!(target_os = "macos") {
@@ -51,21 +52,33 @@ fn says(s: &Status) -> String {
 
 impl Tray {
     /// On the main thread, once the app is running.
-    pub fn new(chosen: impl Fn(Chosen) + Send + Sync + 'static) -> Result<Self, String> {
+    pub fn new(chosen: impl Fn(Chosen) + Clone + Send + Sync + 'static) -> Result<Self, String> {
         let s = Status { allowed: true, ..Default::default() };
         let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit Controller Everywhere", true, None));
+        let settings = MenuItem::new("Settings…", true, None);
         let hint = MenuItem::new("Back + Start pauses and resumes", false, None);
         let menu = Menu::new();
-        menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
-        let (pause_id, quit_id) = (pause.id().clone(), quit.id().clone());
+        menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &settings, &quit]).map_err(|e| e.to_string())?;
+        let (pause_id, settings_id, quit_id) = (pause.id().clone(), settings.id().clone(), quit.id().clone());
+        // On Windows a click opens settings and a right-click the menu. On a
+        // Mac either opens the menu, as menu bar icons do.
+        let menu_on_click = cfg!(target_os = "macos");
+        let clicked = chosen.clone();
+        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+            if !menu_on_click && matches!(e, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
+                clicked(Chosen::Settings);
+            }
+        }));
         MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
             if e.id == pause_id {
                 chosen(Chosen::Pause);
+            } else if e.id == settings_id {
+                chosen(Chosen::Settings);
             } else if e.id == quit_id {
                 chosen(Chosen::Quit);
             }
         }));
-        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(picture(&s)).with_icon_as_template(true).with_tooltip("Controller Everywhere").build().map_err(|e| e.to_string())?;
+        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(menu_on_click).with_icon(picture(&s)).with_icon_as_template(true).with_tooltip("Controller Everywhere").build().map_err(|e| e.to_string())?;
         Ok(Self { icon, line, pause })
     }
 

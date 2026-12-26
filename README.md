@@ -1,14 +1,34 @@
-<img src="assets/icon/app.svg" width="96" alt="">
+<p align="center">
+  <img src="assets/icon/app.svg" width="128" alt="A smiling game controller">
+</p>
 
-# Controller Everywhere
+<h1 align="center">Controller Everywhere</h1>
 
-Use your whole computer with a game controller. From the couch, or because it's easier on your hands.
+<p align="center">Use your whole computer with a game controller.<br>From the couch, or because it's easier on your hands.</p>
 
-Early days: it moves the pointer, clicks, scrolls and sends a few keys on macOS and Windows. On-screen typing is next. The plan is in [docs/PLAN.md](docs/PLAN.md).
+Pick up a controller and the left stick moves the pointer, A clicks, and the right stick scrolls, in every app. It's for people whose computer is plugged into a TV, and for people who find a mouse and keyboard hard or painful to use. It's free and open source, for macOS and Windows.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
+    <img src="docs/images/settings-light.png" width="760" alt="The settings window: sliders for pointer speed, scroll speed, slow speed and stick dead zone, beside a list of what each button does">
+  </picture>
+</p>
+
+> **Early days.** Pointing, clicking, scrolling and a few keys work. On-screen typing is next. There's no release to download yet, so for now you [build it yourself](#build-it).
+
+## What it does
+
+- **Works in any app.** It moves the real pointer and presses real keys, so apps need no support for controllers.
+- **Slows down for small targets.** Hold the left trigger for precise pointing. Hold the stick all the way over to cross a big screen quickly.
+- **Fits your hands.** Set the pointer, scrolling and slow speeds, and how far a stick has to move before it counts. That last one helps with worn sticks and shaky hands. Every setting has big buttons you can press with the controller itself.
+- **Gets out of the way.** Press View and Menu together to pause it, and again to resume. The controller buzzes to tell you.
+- **Never leaves a button stuck.** If the app crashes with something held down, a small second process lets go of it.
+- **Stays quiet.** It lives in the menu bar or tray, and settings use nothing while they're closed.
 
 ## Controls
 
-Named as on an Xbox controller. Other controllers use the button in the same place.
+Named as on an Xbox controller. On others, it's the button in the same place.
 
 | Control | Does |
 |---|---|
@@ -17,32 +37,62 @@ Named as on an Xbox controller. Other controllers use the button in the same pla
 | A, or right trigger | Clicks. Hold to drag |
 | B | Right-clicks |
 | X | Enter |
-| Left trigger | Slows the pointer, for small targets |
+| Left trigger | Slows the pointer |
 | D-pad | Arrow keys |
-| LB, RB | Back and forward |
+| LB and RB | Back and forward |
 | Press the right stick | Middle-clicks |
-| Back (View) | Escape |
-| Start (Menu) | Spotlight, or the Start menu |
-| Back + Start together | Pauses and resumes, with a buzz |
+| View (Back) | Escape |
+| Menu (Start) | Start menu, or Spotlight on a Mac |
+| View + Menu | Pauses and resumes |
 
-It doesn't notice games yet, so pause it before playing.
+On Windows, click the tray icon for settings and right-click it for the menu. On a Mac, both are in the menu bar icon.
 
-## Running it
+## Good to know
 
-- **macOS:** `scripts/bundle-mac.sh`, then open `target/bundle/Controller Everywhere.app` and allow it under Accessibility.
-- **Windows:** `cargo build --release`, then run `target\release\ControllerEverywhere.exe`. It needs the Visual Studio C++ tools and CMake.
-- `--dry-run` prints what it would do and sends nothing.
+- **It doesn't notice games yet.** Pause it before you play.
+- **On a Mac,** allow it in System Settings › Privacy & Security › Accessibility. macOS asks the first time.
+- **On Windows,** it can't yet work in admin prompts, or in programs run as administrator. We've tested a way to do admin prompts, and it's on the way.
+- **Controllers:** used so far with an Xbox Elite 2 on Windows. Others that [SDL](https://www.libsdl.org) knows should work. If yours doesn't, please open an issue.
+- **Linux** is planned.
 
-If the app crashes or hangs with something held down, a small second process lets go of it.
+## What's next
 
-## Code
+1. Typing with the sticks, from a ring of letters around the pointer
+2. Stepping aside by itself when a game starts
+3. Admin prompts on Windows
+4. Changing what each button does
+5. Linux
+
+The whole plan, with how each part is tested, is in [docs/PLAN.md](docs/PLAN.md).
+
+## Build it
+
+You need [Rust](https://rustup.rs) 1.100 or later, and CMake.
+
+**macOS**
+
+```sh
+scripts/bundle-mac.sh
+open "target/bundle/Controller Everywhere.app"
+```
+
+**Windows**, with the Visual Studio C++ build tools:
+
+```powershell
+cargo build --release
+target\release\ControllerEverywhere.exe
+```
+
+`--dry-run` prints what it would do and sends nothing.
 
 | Folder | Job |
 |---|---|
 | `crates/core` | What each input does. No operating system, no clock |
 | `crates/input` | Controllers, through SDL |
 | `crates/platform` | Pointer, keys and permissions |
-| `crates/app` | The app and its menu |
+| `crates/app` | The app, its menu and settings, made with [GPUI](https://github.com/zed-industries/gpui) and [GPUI Kit](https://github.com/longbridge/gpui-kit) |
 | `spikes` | Test programs that settled the risky questions. Not part of the app |
 
-Licensed under [AGPL-3.0](LICENSE).
+## License
+
+[AGPL-3.0](LICENSE). Made by [Awesome Machinery](https://www.awesomemachinery.com).

@@ -175,6 +175,11 @@ pub fn started() {
     }
 }
 
+/// Lets another program of ours take the front, just after a click on us.
+pub fn let_front(pid: u32) {
+    unsafe { AllowSetForegroundWindow(pid) };
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }

@@ -3,11 +3,12 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use ce_core::{Engine, Hold, Input, Out, Settings};
+use ce_core::{Engine, Hold, Input, Out};
 use ce_input::Controllers;
 use ce_platform::{Output, Quiet};
 
 use crate::guard::Guard;
+use crate::store::{self, Watch};
 
 /// What the menu bar icon shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -35,7 +36,8 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         Ok(c) => c,
         Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
     };
-    let (mut engine, mut output) = (Engine::new(Settings::default()), Output::new());
+    let (mut watch, chosen) = Watch::new(store::path());
+    let (mut engine, mut output) = (Engine::new(chosen.settings()), Output::new());
     let mut held: Vec<Hold> = Vec::new();
     let start = Instant::now();
     let (mut said, mut allowed, mut checked) = (None, dry || ce_platform::allowed(), Instant::now());
@@ -53,6 +55,9 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
                     return;
                 }
             }
+        }
+        if let Some(chosen) = watch.look() {
+            engine.settings = chosen.settings();
         }
         let now = start.elapsed();
         pads.poll(|i| {

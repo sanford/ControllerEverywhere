@@ -277,6 +277,8 @@ pub fn prepare() {}
 
 pub fn started() {}
 
+pub fn let_front(_: u32) {}
+
 /// Keeps macOS from slowing down an app that has no window in front.
 pub fn stay_responsive() {
     type Get = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;

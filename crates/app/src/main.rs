@@ -7,6 +7,8 @@
 
 mod driver;
 mod guard;
+mod settings;
+mod store;
 mod tray;
 
 use std::sync::mpsc::channel;
@@ -18,6 +20,9 @@ fn main() {
     ce_platform::prepare();
     if std::env::args().any(|a| a == "--guard") {
         return guard::run();
+    }
+    if std::env::args().any(|a| a == "--settings") {
+        return settings::run();
     }
     let dry = std::env::args().any(|a| a == "--dry-run");
     let Some(_only) = ce_platform::SingleInstance::take() else {
@@ -46,7 +51,11 @@ fn main() {
             let _ = ended.send_blocking(None);
         });
         let menu = ask.clone();
+        let opener = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::default()));
         let tray = Tray::new(move |c| {
+            if matches!(c, Chosen::Settings) {
+                return opener.lock().unwrap_or_else(|e| e.into_inner()).open();
+            }
             let quit = matches!(c, Chosen::Quit);
             // The driver ends the app once it has let go of everything. If it's
             // already gone, there's nothing left to let go.

@@ -30,7 +30,7 @@ def bars(c):
 def app(tile=512, radius=114, scale=0.84, small=False, state="on"):
     c = GREY if state == "none" else CORAL
     r = 36 if small else 33
-    face = {"on": eyes(c, r) + smile(c, 36 if small else 27), "paused": bars(c), "none": eyes(c, r)}[state]
+    face = {"on": eyes(c, r) + smile(c, 36 if small else 27), "paused": bars(c), "none": eyes(c, r) + smile(c, 36 if small else 27)}[state]
     edge, k = (512 - tile) / 2, scale * tile / 512
     return svg(f'<rect x="{edge}" y="{edge}" width="{tile}" height="{tile}" rx="{radius}" fill="{c}"/>'
                f'<g transform="translate({256 * (1 - k)},{256 * (1 - k)}) scale({k})"><path fill="{WHITE}" d="{BODY}"/>{face}</g>')
@@ -44,7 +44,7 @@ def little(state="on"):
 def menu_bar(state):
     """White where the icon is, black where it isn't."""
     if state == "none":
-        inner = f'<path fill="none" stroke="#fff" stroke-width="34" d="{BODY}"/>' + eyes("#fff", 30)
+        inner = f'<path fill="none" stroke="#fff" stroke-width="34" d="{BODY}"/>' + eyes("#fff", 30) + smile("#fff", 30)
     else:
         inner = f'<path fill="#fff" d="{BODY}"/>' + (bars("#000") if state == "paused" else eyes("#000", 36) + smile("#000", 36))
     return svg('<rect width="512" height="512" fill="#000"/>' + inner, "14 14 484 484")
