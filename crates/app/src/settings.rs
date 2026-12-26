@@ -162,7 +162,7 @@ impl Render for SettingsWindow {
         let quiet = cx.theme().muted_foreground;
         let heading = |s: &'static str| div().text_2xl().font_weight(FontWeight::BOLD).child(s);
         let rows: Vec<_> = (0..ROWS.len()).map(|i| self.row(i, cx)).collect();
-        let reset = Button::new("reset").outline().h(BIG).px_5().label("Put everything back").on_click(cx.listener(|me, _, window, cx| {
+        let reset = Button::new("reset").outline().h(BIG).px_5().label("Reset to Defaults").on_click(cx.listener(|me, _, window, cx| {
             let mut first = Chosen::default();
             for (i, r) in ROWS.iter().enumerate() {
                 me.set(i, *(r.get)(&mut first), window, cx);
@@ -186,7 +186,7 @@ impl Render for SettingsWindow {
                     .gap(px(48.0))
                     .p(px(32.0))
                     .child(
-                        div().flex_1().min_w_0().flex().flex_col().gap_5().child(heading("Speed and feel")).children(rows).child(div().flex().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
+                        div().flex_1().min_w_0().flex().flex_col().gap_5().child(heading("Speed and feel")).children(rows).child(div().flex().justify_end().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
                     )
                     .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons)),
             )
@@ -296,7 +296,7 @@ mod tests {
             click(cx, &format!("Lower {name}"));
             assert_eq!(*(row.get)(&mut Chosen::load(&path)), was - row.range.2, "{name}");
         }
-        click(cx, "Put everything back");
+        click(cx, "Reset to Defaults");
         assert_eq!(Chosen::load(&path), Chosen::default());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
