@@ -14,6 +14,9 @@ use ce_platform::Front;
 const LOOK: Duration = Duration::from_millis(250);
 /// Games can show and hide a few windows as they start.
 const GONE: Duration = Duration::from_secs(1);
+/// Steam takes the same two buttons for its own, to leave a game and to go back
+/// to one, and doesn't always get there. How long it may take.
+const SWITCH: Duration = Duration::from_secs(2);
 
 /// Never games, though some fill the screen, and some say they're games.
 const NEVER: [&str; 42] = [
@@ -116,9 +119,13 @@ pub struct Games {
     ours: bool,
     /// A game someone turned it back on in, until that game is closed.
     let_be: Option<u32>,
-    /// The game it last paused for, and one someone paused it again to go back to.
+    /// The game it last paused for, the one the two buttons left, and the one
+    /// they're to go back to.
     last: Option<u32>,
+    out_of: Option<u32>,
     back_to: Option<u32>,
+    pressed: Option<Instant>,
+    running: fn(u32) -> bool,
     paused: bool,
     left: Option<Instant>,
     asked: Option<Instant>,
@@ -128,7 +135,7 @@ pub struct Games {
 impl Games {
     pub fn new(file: PathBuf) -> Self {
         let taught = std::fs::read(&file).ok().and_then(|f| serde_json::from_slice(&f).ok()).unwrap_or_default();
-        Self { file, taught, folders: Vec::new(), front: None, ours: false, let_be: None, last: None, back_to: None, paused: false, left: None, asked: None, looker: None }
+        Self { file, taught, folders: Vec::new(), front: None, ours: false, let_be: None, last: None, out_of: None, back_to: None, pressed: None, running: ce_platform::running, paused: false, left: None, asked: None, looker: None }
     }
 
     /// Call often. Says when to pause, and when to resume.
@@ -159,19 +166,30 @@ impl Games {
         if paused != self.paused {
             self.paused = paused;
             self.by_hand(on);
+            self.pressed = Some(now);
+        }
+        let process = self.front.as_ref().map(|f| f.process);
+        let switching = self.pressed.is_some_and(|t| now - t < SWITCH);
+        // It was to leave the game, not to have the pointer in it.
+        if switching && self.let_be.is_some() && self.let_be != process {
+            self.out_of = self.let_be.take();
         }
         let game = on && self.front.as_ref().is_some_and(|f| self.wants(f));
         if game {
             self.left = None;
-            let process = self.front.as_ref().map(|f| f.process);
             if !self.paused || self.back_to.is_some() && self.back_to == process {
                 self.ours = true;
-                (self.last, self.back_to) = (process, None);
+                (self.last, self.out_of, self.back_to) = (process, None, None);
             }
             if !self.paused {
                 self.paused = true;
                 return Some(true);
             }
+        } else if self.paused && self.back_to.is_some() && !switching {
+            // It never got there, and nobody should be left with no pointer.
+            self.out_of = self.back_to.take();
+            self.paused = false;
+            return Some(false);
         } else if self.paused && self.ours && now - *self.left.get_or_insert(now) >= GONE {
             (self.paused, self.ours, self.left) = (false, false, None);
             return Some(false);
@@ -199,10 +217,9 @@ impl Games {
     fn by_hand(&mut self, on: bool) {
         let was_ours = std::mem::take(&mut self.ours);
         (self.left, self.back_to) = (None, None);
-        // The game can be gone from the front by now: some go to the desktop on
-        // the same two buttons, and come back on them.
+        // The game can be gone from the front by now.
         if self.paused {
-            self.back_to = self.let_be.take();
+            self.back_to = self.let_be.take().or(self.out_of.take()).filter(|p| (self.running)(*p));
         } else if was_ours {
             self.let_be = self.last;
         }
@@ -258,7 +275,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let file = std::env::temp_dir().join(format!("ce-games-{name}-{}.json", std::process::id()));
             let _ = std::fs::remove_file(&file);
-            Self(Games::new(file), false, Instant::now())
+            Self(Games { running: |_| true, ..Games::new(file) }, false, Instant::now())
         }
         /// Two seconds with this in front. Whether it's paused after.
         fn with(&mut self, front: Option<Front>) -> bool {
@@ -361,27 +378,46 @@ mod tests {
         assert!(!t.with(app(DESKTOP, false)));
     }
 
-    /// Some games go to the desktop on those two buttons, and come back on them.
+    /// As Steam did it on 26 December 2026, with Geometry Wars.
     #[test]
-    fn out_to_the_desktop_and_back_it_still_resumes_after_the_game() {
-        let mut t = Try::new("out");
-        t.with(app(GAME, true));
+    fn it_follows_steam_out_of_a_game_and_back() {
+        let mut t = Try::new("steam");
+        assert!(t.with(app(GAME, true)));
+        // Out to the desktop, seen before or after the press.
         t.press();
         assert!(!t.with(app(DESKTOP, true)));
+        // Steam doesn't go back this time: there's a pointer again soon.
         t.press();
-        assert!(t.with(app(DESKTOP, true)));
+        t.with(app(DESKTOP, true));
+        assert!(!t.with(app(DESKTOP, true)));
+        // Now it does.
+        t.press();
+        t.with(app(DESKTOP, true));
         assert!(t.with(app(GAME, true)));
         assert_eq!(t.0.pausing().as_deref(), Some("Geometry Wars"));
         assert!(!t.with(app(DESKTOP, true)));
-        // The same, if the desktop is slower to come than the look at what's in front.
+        // Out, and back by the taskbar.
         assert!(t.with(app(GAME, true)));
         t.press();
-        assert!(!t.with(app(GAME, true)));
-        t.with(app(DESKTOP, true));
-        t.press();
-        t.with(app(DESKTOP, true));
+        t.2 += LOOK;
+        assert_eq!(t.0.turn(app(GAME, true), t.1, true, t.2), None);
+        assert!(!t.with(app(DESKTOP, true)));
         assert!(t.with(app(GAME, true)));
         assert!(!t.with(app(DESKTOP, true)));
+        // After that, on the desktop, a pause by hand is just that.
+        t.press();
+        t.with(app(DESKTOP, true));
+        assert!(t.with(app(DESKTOP, true)));
+        t.press();
+        assert!(!t.with(app(DESKTOP, true)));
+        // And so it is once the game has closed.
+        assert!(t.with(app(GAME, true)));
+        t.press();
+        assert!(!t.with(app(DESKTOP, true)));
+        t.0.running = |_| false;
+        t.press();
+        t.with(app(DESKTOP, true));
+        assert!(t.with(app(DESKTOP, true)));
     }
 
     #[test]

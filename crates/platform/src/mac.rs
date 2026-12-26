@@ -524,6 +524,12 @@ pub fn end_other() {
     }
 }
 
+/// Whether a program of this person's is still running.
+pub fn running(process: u32) -> bool {
+    // SAFETY: signal 0 only asks.
+    unsafe { libc::kill(process as i32, 0) == 0 }
+}
+
 pub struct SingleInstance(#[allow(dead_code)] std::fs::File);
 
 impl SingleInstance {
