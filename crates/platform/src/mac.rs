@@ -310,8 +310,11 @@ pub fn near(global: (i32, i32)) -> Option<crate::Near> {
     Some(crate::Near { screen: id as u64, at: ((at.x - b.origin.x) as f32, (at.y - b.origin.y) as f32), global, room: (0.0, 38.0, w, h), height: h })
 }
 
-/// Keeps a window from taking the keyboard when it's clicked. `view` is its live NSView, on the main thread.
-pub fn float(view: *mut c_void) {
+/// Keeps a window from taking the keyboard when it's clicked.
+///
+/// # Safety
+/// `view` is its live NSView, on the main thread.
+pub unsafe fn float(view: *mut c_void) {
     // SAFETY: the messages match the methods' types, and a nil window ignores them.
     unsafe {
         let get: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
@@ -321,9 +324,12 @@ pub fn float(view: *mut c_void) {
     }
 }
 
-/// Puts a window at this place, given like `near`'s. `view` is its live NSView,
-/// on the main thread. GPUI hears of it at once, so not while it's busy.
-pub fn move_window(view: *mut c_void, near: &crate::Near, (x, y, _, _): (f32, f32, f32, f32)) {
+/// Puts a window at this place, given like `near`'s. GPUI hears of it at
+/// once, so not while it's busy.
+///
+/// # Safety
+/// `view` is its live NSView, on the main thread.
+pub unsafe fn move_window(view: *mut c_void, near: &crate::Near, (x, y, _, _): (f32, f32, f32, f32)) {
     // SAFETY: the messages match the methods' types, and a nil window ignores them.
     unsafe {
         let get: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());

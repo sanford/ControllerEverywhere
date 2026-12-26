@@ -298,7 +298,8 @@ impl Home {
     fn go(&self) {
         let (w, h) = self.size();
         let (x, y) = place(&self.near, self.spot, w, h);
-        ce_platform::move_window(self.window, &self.near, (x, y, w, h));
+        // SAFETY: our own open window, on the thread that made it.
+        unsafe { ce_platform::move_window(self.window, &self.near, (x, y, w, h)) };
         say(Said::At(self.near.screen, (x, y, x + w, y + h)));
     }
 }
@@ -355,7 +356,8 @@ impl Board {
                 if moved {
                     let at = (now.at.0 - grip.0, now.at.1 - grip.1);
                     if down {
-                        ce_platform::move_window(home.window, &now, (at.0, at.1, w, h));
+                        // SAFETY: our own open window, on the thread that made it.
+                        unsafe { ce_platform::move_window(home.window, &now, (at.0, at.1, w, h)) };
                         // Or the app would take this for a click elsewhere.
                         say(Said::At(now.screen, (at.0, at.1, at.0 + w, at.1 + h)));
                     } else {
@@ -619,7 +621,8 @@ fn open(show: Show, cx: &mut App) -> Option<impl Future<Output = Result<WindowHa
         };
         let home = raw.map(|window| Home { window, near, spot: show.spot, scale });
         if let Some(h) = &home {
-            ce_platform::float(h.window);
+            // SAFETY: our own open window, on the thread that made it.
+            unsafe { ce_platform::float(h.window) };
         }
         cx.new(|_| Board { home, ..Board::new(show.typing, scale) })
     }))

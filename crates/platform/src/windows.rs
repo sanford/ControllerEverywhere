@@ -352,9 +352,11 @@ pub fn near((x, y): (i32, i32)) -> Option<crate::Near> {
     }
 }
 
-/// Keeps a window from ever taking focus, even when it's clicked. `hwnd` is a
-/// live window of this thread's.
-pub fn float(hwnd: *mut core::ffi::c_void) {
+/// Keeps a window from ever taking focus, even when it's clicked.
+///
+/// # Safety
+/// `hwnd` is a live window of this thread's.
+pub unsafe fn float(hwnd: *mut core::ffi::c_void) {
     // SAFETY: as above.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | (WS_EX_LAYERED | WS_EX_NOACTIVATE) as isize;
@@ -369,9 +371,12 @@ pub fn float(hwnd: *mut core::ffi::c_void) {
     }
 }
 
-/// Puts a window at this place and size, given like `near`'s. `hwnd` is a live
-/// window of this thread's. GPUI hears of it at once, so not while it's busy.
-pub fn move_window(hwnd: *mut core::ffi::c_void, near: &crate::Near, (x, y, w, h): (f32, f32, f32, f32)) {
+/// Puts a window at this place and size, given like `near`'s. GPUI hears
+/// of it at once, so not while it's busy.
+///
+/// # Safety
+/// `hwnd` is a live window of this thread's.
+pub unsafe fn move_window(hwnd: *mut core::ffi::c_void, near: &crate::Near, (x, y, w, h): (f32, f32, f32, f32)) {
     // SAFETY: as above.
     unsafe {
         let (mut dpi, mut same) = (96, 96);
