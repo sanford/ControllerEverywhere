@@ -16,7 +16,8 @@ const LOOK: Duration = Duration::from_millis(250);
 const GONE: Duration = Duration::from_secs(1);
 
 /// Never games, though some fill the screen, and some say they're games.
-const NEVER: [&str; 34] = [
+const NEVER: [&str; 42] = [
+    "controllereverywhere", "dock", "explorer", "finder", "lockapp", "searchhost", "shellexperiencehost", "startmenuexperiencehost", //
     "arc", "brave", "brave browser", "chrome", "chromium", "firefox", "google chrome", "iexplore", "microsoft edge", "msedge", "opera", "safari", "vivaldi", "zen", //
     "iina", "infuse", "jellyfinmediaplayer", "jellyfin media player", "kodi", "mpc-hc64", "mpc-be64", "mpv", "netflix", "plex", "plex htpc", "quicktime player", "tv", "vlc", //
     "epic games launcher", "epicgameslauncher", "games", "gog galaxy", "galaxyclient", "applicationframehost",
@@ -115,6 +116,9 @@ pub struct Games {
     ours: bool,
     /// A game someone turned it back on in, until that game is closed.
     let_be: Option<u32>,
+    /// The game it last paused for, and one someone paused it again to go back to.
+    last: Option<u32>,
+    back_to: Option<u32>,
     paused: bool,
     left: Option<Instant>,
     asked: Option<Instant>,
@@ -124,7 +128,7 @@ pub struct Games {
 impl Games {
     pub fn new(file: PathBuf) -> Self {
         let taught = std::fs::read(&file).ok().and_then(|f| serde_json::from_slice(&f).ok()).unwrap_or_default();
-        Self { file, taught, folders: Vec::new(), front: None, ours: false, let_be: None, paused: false, left: None, asked: None, looker: None }
+        Self { file, taught, folders: Vec::new(), front: None, ours: false, let_be: None, last: None, back_to: None, paused: false, left: None, asked: None, looker: None }
     }
 
     /// Call often. Says when to pause, and when to resume.
@@ -159,8 +163,13 @@ impl Games {
         let game = on && self.front.as_ref().is_some_and(|f| self.wants(f));
         if game {
             self.left = None;
+            let process = self.front.as_ref().map(|f| f.process);
+            if !self.paused || self.back_to.is_some() && self.back_to == process {
+                self.ours = true;
+                (self.last, self.back_to) = (process, None);
+            }
             if !self.paused {
-                (self.paused, self.ours) = (true, true);
+                self.paused = true;
                 return Some(true);
             }
         } else if self.paused && self.ours && now - *self.left.get_or_insert(now) >= GONE {
@@ -176,30 +185,37 @@ impl Games {
     }
 
     fn wants(&self, f: &Front) -> bool {
+        let kind = kind(f, &self.folders);
         self.let_be != Some(f.process)
+            && kind != Kind::Never
             && match self.taught.get(&plain(&f.path)) {
                 // Out of full screen, an emulator's own menus need a pointer.
                 Some(pause) => *pause && f.fills,
-                None => kind(f, &self.folders) == Kind::Game,
+                None => kind == Kind::Game,
             }
     }
 
     /// Someone paused or resumed it themselves, which can teach it something.
     fn by_hand(&mut self, on: bool) {
-        (self.ours, self.left) = (false, None);
+        let was_ours = std::mem::take(&mut self.ours);
+        (self.left, self.back_to) = (None, None);
+        // The game can be gone from the front by now: some go to the desktop on
+        // the same two buttons, and come back on them.
+        if self.paused {
+            self.back_to = self.let_be.take();
+        } else if was_ours {
+            self.let_be = self.last;
+        }
         let Some(f) = self.front.clone().filter(|_| on) else { return };
         let (kind, path) = (kind(&f, &self.folders), plain(&f.path));
         if self.paused {
-            if self.let_be == Some(f.process) {
-                self.let_be = None;
-            }
             if kind == Kind::Unknown && f.fills {
                 self.teach(path, Some(true));
             } else if kind == Kind::Game {
                 self.teach(path, None);
             }
             self.ours = self.wants(&f);
-        } else if self.wants(&f) {
+        } else if self.wants(&f) || self.let_be == Some(f.process) {
             match kind {
                 // Something else that came from a game shop.
                 Kind::Game if !f.fills => self.teach(path, Some(false)),
@@ -313,7 +329,8 @@ mod tests {
         let mut t = Try::new("hand");
         t.with(app(DESKTOP, false));
         t.press();
-        assert!(t.with(app(DESKTOP, false)));
+        assert!(t.with(app(DESKTOP, true)));
+        assert!(t.0.taught.is_empty());
         assert!(t.with(app(GAME, true)));
         assert!(t.with(app(DESKTOP, false)));
         // In a browser too, and it isn't remembered.
@@ -342,6 +359,29 @@ mod tests {
         t.press();
         assert!(t.with(Some(Front { process: 9999, ..app(GAME, true).unwrap() })));
         assert!(!t.with(app(DESKTOP, false)));
+    }
+
+    /// Some games go to the desktop on those two buttons, and come back on them.
+    #[test]
+    fn out_to_the_desktop_and_back_it_still_resumes_after_the_game() {
+        let mut t = Try::new("out");
+        t.with(app(GAME, true));
+        t.press();
+        assert!(!t.with(app(DESKTOP, true)));
+        t.press();
+        assert!(t.with(app(DESKTOP, true)));
+        assert!(t.with(app(GAME, true)));
+        assert_eq!(t.0.pausing().as_deref(), Some("Geometry Wars"));
+        assert!(!t.with(app(DESKTOP, true)));
+        // The same, if the desktop is slower to come than the look at what's in front.
+        assert!(t.with(app(GAME, true)));
+        t.press();
+        assert!(!t.with(app(GAME, true)));
+        t.with(app(DESKTOP, true));
+        t.press();
+        t.with(app(DESKTOP, true));
+        assert!(t.with(app(GAME, true)));
+        assert!(!t.with(app(DESKTOP, true)));
     }
 
     #[test]
