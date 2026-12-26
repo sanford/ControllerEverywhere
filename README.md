@@ -16,7 +16,22 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
   </picture>
 </p>
 
-> **Early days.** Pointing, clicking, scrolling and a few keys work. On-screen typing is next. There's no release to download yet, so for now you [build it yourself](#build-it).
+> **Early days.** Pointing, clicking, scrolling and a few keys work. On-screen typing is next. The first release isn't out yet, so for now you [build it yourself](#build-it).
+
+## Install
+
+The first release is being prepared. When it's out, you'll find it on the [releases page](https://github.com/sanford/ControllerEverywhere/releases):
+
+| | Download | To install |
+|---|---|---|
+| **Windows** | `ControllerEverywhere-Setup.exe` | Run it. It installs just for you, with no administrator rights |
+| **macOS 13 or later**, Apple silicon | `ControllerEverywhere.dmg` | Open it, and drag the app to Applications |
+
+Settings opens the first time you start it. Turn on **Start when you sign in** there, and the controller is ready whenever the computer is.
+
+**To remove it** on Windows, uninstall it in Settings › Apps, which removes its settings too. On a Mac, turn off Start when you sign in, quit it, and drag it to the Trash.
+
+**To update,** install the newer version over the old one. Your settings stay.
 
 ## What it does
 
@@ -28,6 +43,13 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
 - **Stays quiet.** It lives in the menu bar or tray, and settings use nothing while they're closed.
 
 ## Controls
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/controls-dark.svg">
+    <img src="docs/images/controls-light.svg" width="860" alt="An Xbox-style controller with a line from each part to what it does. The table below says the same.">
+  </picture>
+</p>
 
 Named as on an Xbox controller. On others, it's the button in the same place.
 
@@ -45,6 +67,7 @@ Named as on an Xbox controller. On others, it's the button in the same place.
 | View (Back) | Escape |
 | Menu (Start) | Start menu, or Spotlight on a Mac |
 | View + Menu | Pauses and resumes |
+| Y | Nothing yet. It's kept for typing |
 
 On Windows, click the tray icon for settings and right-click it for the menu. On a Mac, both are in the menu bar icon.
 
@@ -84,7 +107,7 @@ cargo build --release
 target\release\ControllerEverywhere.exe
 ```
 
-The installers are made when a release is, as [docs/RELEASING.md](docs/RELEASING.md) says.
+The installers are made as part of a release. [docs/RELEASING.md](docs/RELEASING.md) says how.
 
 `--dry-run` prints what it would do and sends nothing.
 
