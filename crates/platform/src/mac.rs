@@ -37,6 +37,10 @@ unsafe extern "C" {
     fn CGMainDisplayID() -> u32;
     fn CGDisplayBounds(display: u32) -> Rect;
 }
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn IsSecureEventInputEnabled() -> bool;
+}
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFBooleanTrue: *const c_void;
@@ -251,6 +255,7 @@ impl Output {
         let (code, command) = match what {
             Tap::Escape => (53, false),
             Tap::Enter => (36, false),
+            Tap::Backspace => (51, false),
             Tap::Back => (33, true),
             Tap::Forward => (30, true),
             Tap::Launcher => (49, true),
@@ -264,6 +269,19 @@ impl Output {
         if command {
             keyboard(COMMAND_KEY, false, false, Some(0));
         }
+    }
+}
+
+/// Whether what's being typed into is private. macOS itself keeps keys from
+/// other programs then, in password boxes and wherever else an app asks.
+#[derive(Default)]
+pub struct Private(());
+
+impl Private {
+    /// `None` until it's known.
+    pub fn look(&mut self, typing: bool) -> Option<bool> {
+        // SAFETY: a plain query.
+        typing.then(|| unsafe { IsSecureEventInputEnabled() })
     }
 }
 

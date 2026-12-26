@@ -23,4 +23,4 @@ pub struct Near {
     pub height: f32,
 }
 
-pub use os::{Output, Quiet, SingleInstance, allowed, ask_permission, detach, float, let_front, near_pointer, prepare, release, started, stay_responsive};
+pub use os::{Output, Private, Quiet, SingleInstance, allowed, ask_permission, detach, float, let_front, near_pointer, prepare, release, started, stay_responsive};

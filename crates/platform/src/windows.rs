@@ -154,11 +154,68 @@ impl Output {
         let vk = match what {
             Tap::Escape => VK_ESCAPE,
             Tap::Enter => VK_RETURN,
+            Tap::Backspace => VK_BACK,
             Tap::Back => VK_BROWSER_BACK,
             Tap::Forward => VK_BROWSER_FORWARD,
             Tap::Launcher => VK_LWIN,
         };
         send(&[keyboard(vk, true), keyboard(vk, false)]);
+    }
+}
+
+/// Whether what's being typed into is a password box. Programs can be slow to
+/// say, so a thread of its own does the asking, and only while typing.
+#[derive(Default)]
+pub struct Private {
+    ask: Option<std::sync::mpsc::Sender<()>>,
+    told: Option<std::sync::mpsc::Receiver<bool>>,
+    asked: Option<Instant>,
+    known: Option<bool>,
+}
+
+impl Private {
+    /// `None` until it's known.
+    pub fn look(&mut self, typing: bool) -> Option<bool> {
+        if !typing {
+            // Whatever comes back now is about the last time.
+            *self = Self::default();
+            return None;
+        }
+        if self.ask.is_none() {
+            let (ask, asked) = std::sync::mpsc::channel();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || password_boxes(asked, tell));
+            (self.ask, self.told) = (Some(ask), Some(told));
+        }
+        if let Some(p) = self.told.as_ref().and_then(|t| t.try_iter().last()) {
+            (self.known, self.asked) = (Some(p), Some(Instant::now()));
+        } else if self.asked.is_none_or(|t| t.elapsed() > Duration::from_millis(150)) {
+            let _ = self.ask.as_ref().map(|a| a.send(()));
+            self.asked = Some(Instant::now());
+        }
+        self.known
+    }
+}
+
+fn password_boxes(asked: std::sync::mpsc::Receiver<()>, tell: std::sync::mpsc::Sender<bool>) {
+    use ::windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    use ::windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+    // SAFETY: COM is started here, and everything made with it is gone before it ends.
+    unsafe {
+        let started = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if let Ok(ui) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) {
+            while asked.recv().is_ok() {
+                while asked.try_recv().is_ok() {}
+                // If a program won't say, it gets no suggestions.
+                let private = ui.GetFocusedElement().and_then(|e| e.CurrentIsPassword()).map_or(true, |p| p.as_bool());
+                if tell.send(private).is_err() {
+                    break;
+                }
+            }
+        }
+        if started.is_ok() {
+            CoUninitialize();
+        }
     }
 }
 

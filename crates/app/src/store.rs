@@ -15,11 +15,13 @@ pub struct Chosen {
     /// What's left of the pointer's speed with the left trigger all the way in.
     pub precise: f32,
     pub dead_zone: f32,
+    /// Words, while typing.
+    pub suggest: bool,
 }
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0 }
+        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true }
     }
 }
 
@@ -39,6 +41,7 @@ impl Chosen {
             scroll_speed: d.scroll_speed * within(self.scroll, SPEED),
             precise: within(self.precise, PRECISE),
             dead_zone: within(self.dead_zone, DEAD_ZONE),
+            suggest: self.suggest,
             ..d
         }
     }

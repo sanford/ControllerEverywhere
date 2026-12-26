@@ -44,7 +44,7 @@ impl Opener {
 /// Easy to hit with a stick.
 const BIG: Pixels = px(44.0);
 /// Everything fits without scrolling.
-pub const HEIGHT: f32 = 830.0;
+pub const HEIGHT: f32 = 880.0;
 
 struct Row {
     name: &'static str,
@@ -127,6 +127,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn suggest(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.chosen.suggest = on;
+        self.save(cx);
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         self.problem = self.chosen.save(&self.path).err().map(|e| format!("Couldn't save: {e}"));
         cx.notify();
@@ -183,29 +188,33 @@ impl Render for SettingsWindow {
             for (i, r) in ROWS.iter().enumerate() {
                 me.set(i, *(r.get)(&mut first), window, cx);
             }
+            me.suggest(first.suggest, cx);
         }));
         let buttons = BUTTONS.iter().map(|(button, does)| {
             div().flex().gap_4().py_2().border_b_1().border_color(cx.theme().border).child(div().w(px(160.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(*button)).child(div().text_color(quiet).child(*does))
         });
-        let at_login = self.at_login.map(|on| {
+        let buttons: Vec<_> = buttons.collect();
+        // The words too: a switch alone is small to hit with a stick.
+        let switch = |id: &'static str, says: &'static str, on: bool, set: fn(&mut Self, bool, &mut Context<Self>), cx: &mut Context<Self>| {
             div()
-                .id("at-login")
+                .id(id)
                 .flex()
                 .items_center()
                 .justify_between()
                 .h(BIG)
-                .mt_5()
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                // The words too: a switch alone is small to hit with a stick.
-                .on_click(cx.listener(move |me, _, _, cx| me.start_at_login(!on, cx)))
-                .child("Start when you sign in")
-                .child(Switch::new("at-login-switch").checked(on).accessibility_label("Start when you sign in").on_change(cx.listener(|me, on: &bool, _, cx| {
+                .on_click(cx.listener(move |me, _, _, cx| set(me, !on, cx)))
+                .child(says)
+                .child(Switch::new((id, 1usize)).checked(on).accessibility_label(says).on_change(cx.listener(move |me, on: &bool, _, cx| {
                     cx.stop_propagation();
-                    me.start_at_login(*on, cx);
+                    set(me, *on, cx);
                 })))
-        });
+        };
+        let suggest = switch("suggest", "Suggest words as you type", self.chosen.suggest, Self::suggest, cx);
+        let at_login = self.at_login.map(|on| switch("at-login", "Start when you sign in", on, Self::start_at_login, cx));
+        let switches = div().mt_5().flex().flex_col().gap_1().child(suggest).children(at_login);
         div()
             .id("settings")
             .track_focus(&self.focus)
@@ -231,7 +240,7 @@ impl Render for SettingsWindow {
                     .child(
                         div().flex_1().min_w_0().flex().flex_col().gap_5().child(heading("Speed and feel")).children(rows).child(div().flex().justify_end().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
                     )
-                    .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons).children(at_login)),
+                    .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons).child(switches)),
             )
     }
 }
@@ -352,6 +361,8 @@ mod tests {
             click(cx, &format!("Lower {name}"));
             assert_eq!(*(row.get)(&mut Chosen::load(&path)), was - row.range.2, "{name}");
         }
+        click(cx, "Suggest words as you type");
+        assert!(!Chosen::load(&path).suggest);
         click(cx, "Reset to Defaults");
         assert_eq!(Chosen::load(&path), Chosen::default());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

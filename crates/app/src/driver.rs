@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use ce_core::{Engine, Hold, Input, Out};
 use ce_input::Controllers;
-use ce_platform::{Output, Quiet};
+use ce_platform::{Output, Private, Quiet};
 
 use crate::guard::Guard;
-use crate::spiral::Spiral;
+use crate::keys::Keyboard;
 use crate::store::{self, Watch};
 
 /// What the menu bar icon shows.
@@ -33,7 +33,8 @@ const NO_PAD: Duration = Duration::from_millis(50);
 pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     let mut guard = Guard::start(dry);
     let quiet = Quiet::start();
-    let mut spiral = Spiral::default();
+    let (mut keyboard, mut private) = (Keyboard::default(), Private::default());
+    let mut pointer = None;
     let mut pads = match Controllers::new() {
         Ok(c) => c,
         Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
@@ -72,10 +73,20 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         });
         engine.tick(now);
         if engine.pads().next().is_some() {
-            spiral.ready();
+            keyboard.ready();
         }
-        if !spiral.show(engine.typing()) {
-            // Nobody can type with a spiral they can't see.
+        let typing = engine.typing();
+        if let Some(private) = private.look(typing.is_some()) {
+            engine.typing_into(private);
+        }
+        // The controller isn't moving it now, so a mouse may have clicked elsewhere.
+        let at = typing.as_ref().and_then(|_| ce_platform::near_pointer()).map(|n| (n.screen, n.pointer));
+        if at.is_some() && pointer.is_some() && at != pointer {
+            engine.text_moved();
+        }
+        pointer = at;
+        if !keyboard.show(typing) {
+            // Nobody can type with a keyboard they can't see.
             engine.stop_typing();
         }
         // Told of a press before it's sent, and of a release after, so dying

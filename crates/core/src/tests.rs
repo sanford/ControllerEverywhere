@@ -288,109 +288,206 @@ fn push(e: &mut Engine, button: Button, at: u64) {
     press(e, button, false, at + 5);
 }
 
-/// Turns the stick to `to` the way a thumb would, a little at a time.
-fn wind(e: &mut Engine, from: f32, to: f32, at: &mut u64) {
-    for i in 1..=60 {
-        let a = (from + (to - from) * i as f32 / 60.0) * std::f32::consts::TAU / TURN as f32;
-        *at += 4;
-        stick(e, a.sin(), -a.cos(), *at);
+/// Typing somewhere that isn't private.
+fn open() -> Engine {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    e.typing_into(false);
+    e
+}
+
+/// Goes to each letter with the d-pad and presses A, a space being Y.
+fn spell(e: &mut Engine, what: &str, at: &mut u64) {
+    for c in what.chars() {
+        if c == ' ' {
+            *at += 10;
+            push(e, Button::North, *at);
+            continue;
+        }
+        let small = c.to_ascii_lowercase();
+        let (row, column) = (0..ROWS).flat_map(|r| (0..COLUMNS).map(move |c| (r, c))).find(|(r, c)| key(*r, *c, false, false) == small).unwrap();
+        while e.typing().unwrap().row != row {
+            *at += 200;
+            push(e, if e.typing().unwrap().row < row { Button::Down } else { Button::Up }, *at);
+        }
+        while e.typing().unwrap().column != column {
+            *at += 200;
+            push(e, Button::Right, *at);
+        }
+        if c.is_ascii_uppercase() != e.typing().unwrap().capitals && c.is_ascii_alphabetic() {
+            *at += 200;
+            push(e, Button::LeftStick, *at);
+        }
+        *at += 200;
+        push(e, Button::South, *at);
+    }
+}
+
+/// What's in the box after all of that.
+fn text(out: Vec<Out>) -> String {
+    let mut s = String::new();
+    for o in out {
+        match o {
+            Out::Type(c) => s.push(c),
+            Out::Tap(Tap::Backspace) | Out::Hold { what: Hold::Backspace, down: true } | Out::Repeat(Hold::Backspace) => _ = s.pop(),
+            Out::Tap(Tap::Enter) => s.push('\n'),
+            _ => {}
+        }
+    }
+    s
+}
+
+#[test]
+fn everything_on_a_keyboard_can_be_typed() {
+    let (mut all, mut at) = (String::new(), 0);
+    for shift in [false, true] {
+        for row in 0..ROWS {
+            for column in 0..COLUMNS {
+                let mut e = open();
+                (0..row).for_each(|_| { at += 200; push(&mut e, Button::Down, at) });
+                (0..column).for_each(|_| { at += 200; push(&mut e, Button::Right, at) });
+                if shift {
+                    push(&mut e, Button::LeftStick, at + 10);
+                }
+                push(&mut e, Button::South, at + 50);
+                all.push_str(&typed(&mut e));
+            }
+        }
+    }
+    for c in '!'..='~' {
+        assert_eq!(all.matches(c).count(), 1, "{c:?}");
     }
 }
 
 #[test]
-fn everything_can_be_typed_by_winding_round() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    let mut at = 10;
-    for place in 0..PLACES {
-        wind(&mut e, (place as f32 - 1.0).max(0.0), place as f32, &mut at);
-        push(&mut e, Button::South, at);
-    }
-    let all = typed(&mut e);
-    assert!(all.starts_with("abcdefghijklmnopqrstuvwxyz"), "{all}");
-    assert_eq!(&all[NUMBERS..SYMBOLS], "1234567890");
-    let small: BTreeSet<char> = ('!'..='~').filter(|c| !c.is_ascii_uppercase()).collect();
-    assert_eq!(all.chars().collect::<BTreeSet<_>>(), small);
-    assert_eq!(all.len(), small.len(), "each is there once");
-}
-
-fn toward(e: &mut Engine, place: f32, at: u64) {
-    let a = place * std::f32::consts::TAU / TURN as f32;
-    stick(e, a.sin(), -a.cos(), at);
+fn a_flick_moves_one_and_a_hold_keeps_going_faster_the_further_it_is() {
+    let went = |x: f32, hold: u64| {
+        let mut e = open();
+        for t in (10..10 + hold).step_by(4) {
+            stick(&mut e, x, 0.1, t);
+        }
+        stick(&mut e, 0.0, 0.0, 10 + hold);
+        e.typing().unwrap().column
+    };
+    assert_eq!((went(1.0, 120), went(0.6, 120), went(-1.0, 120)), (1, 1, COLUMNS - 1));
+    assert!(went(1.0, 900) > went(0.6, 900) + 3, "{} {}", went(1.0, 900), went(0.6, 900));
+    assert!(went(0.6, 900) > 2);
 }
 
 #[test]
-fn a_letter_stays_when_the_stick_is_let_go_and_goes_to_the_nearer_turn() {
+fn a_thumb_thats_not_quite_straight_stays_on_its_row() {
+    let mut e = open();
+    for t in 0..150 {
+        stick(&mut e, 0.8, if t % 2 == 0 { 0.5 } else { -0.7 }, 10 + t * 4);
+        assert_eq!(e.typing().unwrap().row, 0);
+    }
+}
+
+#[test]
+fn bumpers_move_along_the_words_and_a_takes_whats_lit() {
+    let (mut e, mut at) = (open(), 0);
+    spell(&mut e, "th", &mut at);
+    let t = e.typing().unwrap();
+    assert_eq!((t.word.as_str(), t.words.join(" ").as_str(), t.chosen), ("th", "the that this that's", None));
+    push(&mut e, Button::RightShoulder, at + 10);
+    push(&mut e, Button::RightShoulder, at + 20);
+    assert_eq!(e.typing().unwrap().chosen, Some(1));
+    push(&mut e, Button::South, at + 30);
+    at += 100;
+    // One space, though Y was pressed out of habit, and none before a comma.
+    spell(&mut e, " is", &mut at);
+    push(&mut e, Button::RightShoulder, at + 10);
+    push(&mut e, Button::South, at + 20);
+    at += 100;
+    let words = text(e.take());
+    assert!(words.starts_with("that is"), "{words}");
+    spell(&mut e, ",", &mut at);
+    assert_eq!(e.take(), [Out::Tap(Tap::Backspace), Out::Type(',')]);
+}
+
+#[test]
+fn nothing_typed_changes_unless_a_word_is_picked_and_x_takes_that_back() {
+    let (mut e, mut at) = (open(), 0);
+    spell(&mut e, "say teh", &mut at);
+    let before = e.take();
+    assert!(before.iter().all(|o| matches!(o, Out::Type(_))), "typing only ever adds");
+    assert_eq!(e.typing().unwrap().words[0], "the");
+    push(&mut e, Button::RightShoulder, at + 10);
+    push(&mut e, Button::South, at + 20);
+    let picked = e.take();
+    assert_eq!(text([before.clone(), picked.clone()].concat()), "say the ");
+    push(&mut e, Button::West, at + 30);
+    let back = e.take();
+    assert_eq!(text([before, picked, back].concat()), "say teh");
+    assert_eq!(e.typing().unwrap().word, "teh");
+    // And from then on X only deletes.
+    push(&mut e, Button::West, at + 40);
+    assert_eq!(e.take()[0], Out::Hold { what: Hold::Backspace, down: true });
+    assert_eq!(e.typing().unwrap().word, "te");
+}
+
+#[test]
+fn sentences_start_with_a_capital_unless_told_not_to() {
+    let (mut e, mut at) = (open(), 0);
+    spell(&mut e, "Hi. ", &mut at);
+    assert!(e.typing().unwrap().capitals && !e.typing().unwrap().more);
+    push(&mut e, Button::LeftStick, at + 10);
+    assert!(!e.typing().unwrap().capitals);
+    at += 100;
+    spell(&mut e, "a. ", &mut at);
+    push(&mut e, Button::South, at + 300);
+    push(&mut e, Button::South, at + 310);
+    assert_eq!(text(e.take()), "Hi. a. ..", "only letters have one");
+}
+
+#[test]
+fn a_password_is_never_guessed_at_and_an_address_isnt_a_word() {
     let mut e = with_pad();
     push(&mut e, Button::North, 0);
-    // Straight to d, let go, and twice. Then p, which is back past the top.
-    toward(&mut e, 3.0, 10);
-    stick(&mut e, 0.0, 0.0, 20);
-    push(&mut e, Button::South, 900);
-    push(&mut e, Button::South, 1000);
-    toward(&mut e, 0.0, 1010);
-    toward(&mut e, 15.0, 1020);
-    push(&mut e, Button::South, 1030);
-    // From there, the top is r rather than a.
-    toward(&mut e, 0.0, 1040);
-    push(&mut e, Button::South, 1050);
-    assert_eq!(typed(&mut e), "ddpr");
+    let mut at = 0;
+    spell(&mut e, "th", &mut at);
+    let t = e.typing().unwrap();
+    assert!(t.private && t.words.is_empty() && t.word.is_empty(), "until it's known");
+    e.typing_into(false);
+    assert_eq!(e.typing().unwrap().word, "", "nothing from before");
+    spell(&mut e, "me@th", &mut at);
+    assert_eq!(e.typing().unwrap().words, [""; 0]);
+    spell(&mut e, " th", &mut at);
+    assert_eq!(e.typing().unwrap().words.len(), WORDS);
+    e.text_moved();
+    assert_eq!(e.typing().unwrap().words, [""; 0]);
+    e.settings.suggest = false;
+    e.typing_into(false);
+    spell(&mut e, "th", &mut at);
+    assert_eq!(e.typing().unwrap().words, [""; 0]);
+}
+
+#[test]
+fn up_reaches_the_words_and_b_steps_back_before_it_closes() {
+    let (mut e, mut at) = (open(), 0);
+    push(&mut e, Button::Up, 5);
+    assert_eq!(e.typing().unwrap().chosen, None, "there are none yet");
+    spell(&mut e, "a", &mut at);
+    push(&mut e, Button::Up, at + 200);
+    push(&mut e, Button::Right, at + 400);
+    assert_eq!(e.typing().unwrap().chosen, Some(1));
+    push(&mut e, Button::East, at + 500);
+    assert_eq!(e.typing().unwrap().chosen, None);
+    push(&mut e, Button::East, at + 600);
+    assert!(e.typing().is_none());
 }
 
 #[test]
 fn the_triggers_jump_to_numbers_and_symbols_and_back() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    toward(&mut e, 3.0, 10);
-    stick(&mut e, 0.0, 0.0, 20);
-    let mut at = 100;
+    let (mut e, mut at) = (open(), 0);
+    spell(&mut e, "p", &mut at);
     for t in [Axis::LeftTrigger, Axis::LeftTrigger, Axis::LeftTrigger, Axis::RightTrigger, Axis::RightTrigger] {
+        at += 100;
         axis(&mut e, t, 1.0, at);
         axis(&mut e, t, 0.0, at + 10);
         push(&mut e, Button::South, at + 20);
-        at += 100;
     }
-    assert_eq!(typed(&mut e), "1d1\"d");
-}
-
-#[test]
-fn the_dpad_steps_and_goes_on_while_held() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    press(&mut e, Button::Right, true, 100);
-    for t in 101..1500 {
-        e.tick(ms(t));
-    }
-    press(&mut e, Button::Right, false, 1500);
-    e.tick(ms(1600));
-    let went = e.typing().unwrap().place;
-    assert!((8..16).contains(&went), "{went}");
-    e.tick(ms(3000));
-    assert_eq!(e.typing().unwrap().place, went, "stops when let go");
-    assert_eq!(e.take(), [], "and sends no arrow keys");
-}
-
-#[test]
-fn an_unsteady_thumb_between_two_letters_doesnt_flicker() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    let mut seen = BTreeSet::new();
-    for i in 0..200 {
-        let a = (4.5 + if i % 2 == 0 { 0.1 } else { -0.1 }) * std::f32::consts::TAU / TURN as f32;
-        stick(&mut e, a.sin(), -a.cos(), 10 + i * 4);
-        seen.insert(e.typing().unwrap().place);
-    }
-    assert_eq!(seen.len(), 1, "{seen:?}");
-}
-
-#[test]
-fn the_right_stick_and_its_press_type_too() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    axis(&mut e, Axis::RightX, 1.0, 10);
-    e.tick(ms(10));
-    push(&mut e, Button::RightStick, 20);
-    assert_eq!(e.take(), [Out::Type(letter(TURN / 4, false))], "and it doesn't scroll");
+    assert_eq!(typed(&mut e), "p1p1!p");
 }
 
 #[test]
@@ -409,16 +506,14 @@ fn typing_stops_the_pointer_and_closing_doesnt_throw_it() {
 
 #[test]
 fn capitals_by_a_tap_a_lock_or_a_hold() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    stick(&mut e, 0.0, -1.0, 10);
+    let mut e = open();
     let mut at = 100;
     let mut run = |e: &mut Engine, what: &str| {
         for w in what.chars() {
             at += 20;
             match w {
-                '(' => press(e, Button::LeftShoulder, true, at),
-                ')' => press(e, Button::LeftShoulder, false, at),
+                '(' => press(e, Button::LeftStick, true, at),
+                ')' => press(e, Button::LeftStick, false, at),
                 '_' => at += 1000,
                 _ => push(e, Button::South, at),
             }
@@ -452,7 +547,7 @@ fn backspace_repeats_and_is_let_go_of_however_typing_ends() {
 }
 
 #[test]
-fn a_drag_ends_as_the_spiral_opens_and_menu_is_enter() {
+fn a_drag_ends_as_the_keyboard_opens_and_menu_is_enter() {
     let mut e = with_pad();
     axis(&mut e, Axis::RightTrigger, 1.0, 0);
     push(&mut e, Button::North, 10);

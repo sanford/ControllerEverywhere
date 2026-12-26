@@ -5,16 +5,17 @@
 //! every time, everywhere.
 
 mod dpad;
+mod keys;
 mod trigger;
-mod typing;
+mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use dpad::Dpad;
+use keys::{Keys, Way};
+pub use keys::{COLUMNS, NUMBERS, ROWS, SYMBOLS, Typing, WORDS, key};
 use trigger::Trigger;
-use typing::Spiral;
-pub use typing::{NUMBERS, PLACES, SYMBOLS, TURN, Typing, letter};
 
 pub type PadId = u32;
 
@@ -97,6 +98,7 @@ pub enum Tap {
     /// The Start menu, or Spotlight.
     Launcher,
     Enter,
+    Backspace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,6 +129,8 @@ pub struct Settings {
     pub precise: f32,
     pub repeat_after: Duration,
     pub repeat_every: Duration,
+    /// Words, while typing.
+    pub suggest: bool,
 }
 
 impl Default for Settings {
@@ -139,6 +143,7 @@ impl Default for Settings {
             precise: 0.25,
             repeat_after: Duration::from_millis(400),
             repeat_every: Duration::from_millis(45),
+            suggest: true,
         }
     }
 }
@@ -167,7 +172,7 @@ fn does(b: Button) -> Does {
         Button::RightShoulder => Does::Tap(Tap::Forward),
         Button::Back => Does::TapOnRelease(Tap::Escape),
         Button::Start => Does::TapOnRelease(Tap::Launcher),
-        // North opens the spiral. The left trigger slows the pointer.
+        // North opens the keyboard. The left trigger slows the pointer.
         _ => Does::Nothing,
     }
 }
@@ -193,7 +198,7 @@ pub struct Engine {
     pads: BTreeMap<PadId, Pad>,
     paused: bool,
     /// The controller that's typing. Any others carry on as usual.
-    typing: Option<(PadId, Spiral)>,
+    typing: Option<(PadId, Keys)>,
     /// What's held, and by which buttons. Let go once the last one is.
     held: BTreeMap<Hold, BTreeSet<(PadId, Button)>>,
     repeat: Option<(Hold, Duration)>,
@@ -229,9 +234,24 @@ impl Engine {
         self.held.keys().copied()
     }
 
-    /// What to show of the spiral, while it's open.
+    /// What to show of the keyboard, while it's open.
     pub fn typing(&self) -> Option<Typing> {
-        self.typing.as_ref().map(|(_, spiral)| spiral.show())
+        self.typing.as_ref().map(|(_, keys)| keys.show())
+    }
+
+    /// Whether what's being typed into is private, a password box for one.
+    /// Nothing is suggested until it's known.
+    pub fn typing_into(&mut self, private: bool) {
+        if let Some((_, keys)) = &mut self.typing {
+            keys.typing_into(private || !self.settings.suggest);
+        }
+    }
+
+    /// Something else may have moved the text cursor.
+    pub fn text_moved(&mut self) {
+        if let Some((_, keys)) = &mut self.typing {
+            keys.moved();
+        }
     }
 
     pub fn stop_typing(&mut self) {
@@ -298,10 +318,10 @@ impl Engine {
                     Axis::RightY => p.right.1 = value,
                     Axis::LeftTrigger => {
                         let turned = p.slow.input(value);
-                        if let (Some(true), Some((by, spiral))) = (turned, &mut self.typing)
+                        if let (Some(true), Some((by, keys))) = (turned, &mut self.typing)
                             && *by == pad
                         {
-                            spiral.jump(NUMBERS);
+                            keys.jump(NUMBERS);
                         }
                     }
                     Axis::RightTrigger => {
@@ -349,29 +369,44 @@ impl Engine {
         if self.paused || spent {
             return;
         }
-        if let Some((by, spiral)) = &mut self.typing
+        if let Some((by, keys)) = &mut self.typing
             && *by == pad
         {
+            let way = match button {
+                Button::Left => Some(Way::Left),
+                Button::Right => Some(Way::Right),
+                Button::Up => Some(Way::Up),
+                Button::Down => Some(Way::Down),
+                _ => None,
+            };
             match button {
-                // Either stick's own press as well, for one hand.
-                Button::South | Button::LeftStick | Button::RightStick if down => self.out.push(Out::Type(spiral.press())),
-                Button::North if down => self.out.push(Out::Type(' ')),
-                Button::West if down => self.hold(Hold::Backspace, pad, button, now),
-                Button::East if down => self.stop_typing(),
-                Button::RightTrigger if down => spiral.jump(SYMBOLS),
-                Button::LeftShoulder | Button::RightShoulder => spiral.capitals.input(down, now),
-                Button::Up | Button::Left if down => spiral.step(-1, now + self.settings.repeat_after),
-                Button::Down | Button::Right if down => spiral.step(1, now + self.settings.repeat_after),
-                Button::Up | Button::Down | Button::Left | Button::Right => spiral.stop(),
+                _ if way.is_some() => way.into_iter().for_each(|w| keys.dpad(w, down, now)),
+                Button::South | Button::RightStick if down => keys.press(&mut self.out),
+                Button::North if down => keys.space(&mut self.out),
+                Button::West if down => {
+                    if !keys.undo(&mut self.out) {
+                        keys.deleted();
+                        self.hold(Hold::Backspace, pad, button, now);
+                    }
+                }
+                Button::East if down => {
+                    if !keys.back() {
+                        self.stop_typing();
+                    }
+                }
+                Button::LeftShoulder if down => keys.along(false),
+                Button::RightShoulder if down => keys.along(true),
+                Button::RightTrigger if down => keys.jump(SYMBOLS),
+                Button::LeftStick => keys.shift(down, now),
+                Button::Start if !down => keys.enter(&mut self.out),
                 Button::Back => self.usual(pad, button, down, now),
-                Button::Start if !down => self.out.push(Out::Tap(Tap::Enter)),
                 _ => {}
             }
         } else if button == Button::North && down {
             // Not another's, who is in the middle of a word.
             if self.typing.is_none() {
                 self.release_all();
-                self.typing = Some((pad, Spiral::default()));
+                self.typing = Some((pad, Keys::default()));
             }
         } else {
             self.usual(pad, button, down, now);
@@ -428,18 +463,22 @@ impl Engine {
             && now >= at
         {
             self.out.push(Out::Repeat(what));
+            if what == Hold::Backspace
+                && let Some((_, keys)) = &mut self.typing
+            {
+                keys.deleted();
+            }
             self.repeat = Some((what, now + self.settings.repeat_every));
         }
         let s = &self.settings;
         for p in self.pads.values_mut() {
             p.resting &= p.left.0.hypot(p.left.1).max(p.right.0.hypot(p.right.1)) > s.dead_zone;
         }
-        if let Some((pad, spiral)) = &mut self.typing
+        if let Some((pad, keys)) = &mut self.typing
             && let Some(p) = self.pads.get(pad)
         {
-            spiral.tick(now, s.repeat_every * 2);
             let far = |v: (f32, f32)| v.0.hypot(v.1);
-            spiral.aim(if far(p.right) > far(p.left) { p.right } else { p.left }, s.dead_zone);
+            keys.aim(if far(p.right) > far(p.left) { p.right } else { p.left }, s.dead_zone, now);
         }
         let typing = self.typing.as_ref().map(|t| t.0);
         // With several controllers, the stick pushed furthest is the one meant.

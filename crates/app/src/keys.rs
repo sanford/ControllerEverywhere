@@ -1,0 +1,387 @@
+//! The keyboard on the screen: a second copy of this program, which only draws.
+//!
+//! It never takes focus and clicks go through it. The app starts it once there's
+//! a controller, so it opens at once, and tells it what to show a line at a time.
+
+use std::io::{BufRead, Write};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+use ce_core::{COLUMNS, NUMBERS, ROWS, Typing, WORDS, key};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+/// The newest line for the other copy. A thread writes it, so that one being
+/// slow never holds up the pointer.
+#[derive(Default)]
+struct Line {
+    next: Mutex<(Option<String>, bool)>,
+    changed: Condvar,
+}
+
+impl Line {
+    fn set(&self, change: impl FnOnce(&mut (Option<String>, bool))) -> bool {
+        let mut n = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        change(&mut n);
+        self.changed.notify_one();
+        !n.1
+    }
+}
+
+/// The app's side.
+#[derive(Default)]
+pub struct Keyboard {
+    child: Option<(Child, Arc<Line>)>,
+    tried: Option<Instant>,
+    shown: Option<Typing>,
+}
+
+impl Keyboard {
+    /// Starts the other copy if it isn't there, at most every few seconds.
+    pub fn ready(&mut self) {
+        if self.child.is_some() || self.tried.is_some_and(|t| t.elapsed().as_secs() < 3) {
+            return;
+        }
+        self.tried = Some(Instant::now());
+        let child = std::env::current_exe().and_then(|exe| {
+            let mut c = Command::new(exe);
+            c.arg("--keys").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            ce_platform::detach(&mut c);
+            c.spawn()
+        });
+        let mut child = match child {
+            Ok(c) => c,
+            Err(e) => return eprintln!("no keyboard: {e}"),
+        };
+        let Some(mut pipe) = child.stdin.take() else { return };
+        let line = Arc::new(Line::default());
+        let from = line.clone();
+        std::thread::spawn(move || {
+            loop {
+                let mut n = from.next.lock().unwrap_or_else(|e| e.into_inner());
+                while n.0.is_none() && !n.1 {
+                    n = from.changed.wait(n).unwrap_or_else(|e| e.into_inner());
+                }
+                let Some(say) = n.0.take() else { return };
+                drop(n);
+                if writeln!(pipe, "{say}").is_err() {
+                    from.set(|n| n.1 = true);
+                    return;
+                }
+            }
+        });
+        self.child = Some((child, line));
+    }
+
+    /// Whether it can be seen, if it's wanted.
+    pub fn show(&mut self, typing: Option<Typing>) -> bool {
+        if let Some((child, _)) = &mut self.child
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            self.child = None;
+        }
+        let Some((_, line)) = &self.child else {
+            self.shown = None;
+            return typing.is_none();
+        };
+        if self.shown == typing {
+            return true;
+        }
+        let say = typing.as_ref().map_or("-".into(), to_line);
+        self.shown = typing;
+        line.set(|n| n.0 = Some(say))
+    }
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        if let Some((_, line)) = &self.child {
+            line.set(|n| n.1 = true);
+        }
+    }
+}
+
+/// Words have no tabs in them.
+fn to_line(t: &Typing) -> String {
+    let b = |b: bool| b as usize;
+    let mut line = format!("{} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), t.chosen.unwrap_or(WORDS), t.word);
+    for w in &t.words {
+        line += "\t";
+        line += w;
+    }
+    line
+}
+
+fn from_line(line: &str) -> Option<Typing> {
+    let mut parts = line.split('\t');
+    let n: Vec<usize> = parts.next()?.split(' ').map(|w| w.parse().ok()).collect::<Option<_>>()?;
+    let &[row, column, capitals, more, locked, typed, private, chosen] = &n[..] else { return None };
+    let (word, words) = (parts.next()?.into(), parts.map(String::from).collect::<Vec<_>>());
+    let chosen = Some(chosen).filter(|c| *c < words.len());
+    Some(Typing { row, column, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, word, words, chosen })
+}
+
+/// On a screen 1080 high.
+pub const WIDTH: f32 = 960.0;
+pub const HEIGHT: f32 = 340.0;
+/// Beside the letters, where the buttons that go there are shown.
+const SIDE: f32 = 64.0;
+const ACROSS: f32 = (WIDTH - 2.0 * SIDE) / COLUMNS as f32;
+const DOWN: f32 = 52.0;
+/// Where the letters start, below the words.
+const TOP: f32 = 78.0;
+/// From the edge of the screen.
+const GAP: f32 = 20.0;
+
+const GLASS: u32 = 0x17191e;
+const CORAL: u32 = 0xFF6B4A;
+const GRAY: u32 = 0x3a3f49;
+const WHITE: u32 = 0xffffff;
+
+pub struct Board {
+    pub typing: Typing,
+    pub scale: f32,
+    /// Where the light is, easing to the letter.
+    light: (f32, f32),
+    /// How lit each row is, easing.
+    rows: [f32; ROWS],
+    /// 1 as a letter is typed, fading.
+    flash: f32,
+    last: Instant,
+}
+
+impl Board {
+    pub fn new(typing: Typing, scale: f32) -> Self {
+        let mut me = Self { light: (0.0, 0.0), rows: [0.0; ROWS], typing, scale, flash: 0.0, last: Instant::now() };
+        me.ease(true);
+        me
+    }
+
+    fn set(&mut self, typing: Typing) {
+        if typing.typed != self.typing.typed {
+            self.flash = 1.0;
+        }
+        self.typing = typing;
+    }
+
+    /// Moves the animation on. False once it has settled.
+    fn ease(&mut self, still: bool) -> bool {
+        let step = self.last.elapsed().as_secs_f32().min(0.05);
+        self.last = Instant::now();
+        self.flash = (self.flash - step * 7.0).max(0.0);
+        let (to, by) = ((self.typing.column as f32, self.typing.row as f32), 1.0 - (-step * 32.0).exp());
+        let ease = |v: &mut f32, to: f32, jump: bool| {
+            *v = if still || jump || (to - *v).abs() < 0.01 { to } else { *v + (to - *v) * by };
+            *v != to
+        };
+        // Round from one end to the other, it doesn't sweep over the rest.
+        let far = (to.0 - self.light.0).abs() > 6.0;
+        let mut moving = ease(&mut self.light.0, to.0, far) | ease(&mut self.light.1, to.1, far);
+        for (i, r) in self.rows.iter_mut().enumerate() {
+            moving |= ease(r, if self.typing.chosen.is_none() && i == self.typing.row { 1.0 } else { 0.0 }, false);
+        }
+        moving || self.flash > 0.0
+    }
+}
+
+/// A button's name on an Xbox controller, in its color.
+fn button(s: f32, name: &'static str, (back, front): (u32, u32)) -> Div {
+    let d = px(24.0 * s);
+    div().h(d).min_w(d).when(name.len() > 1, |b| b.px(px(9.0 * s))).rounded_full().flex().flex_none().items_center().justify_center().text_size(px(14.0 * s)).font_weight(FontWeight::BOLD).bg(rgb(back)).text_color(rgb(front)).child(name)
+}
+
+impl Render for Board {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ease(cx.reduce_motion()) {
+            window.request_animation_frame();
+        }
+        let (t, s, light, flash) = (&self.typing, self.scale, self.light, self.flash);
+        let faint = |a: f32| rgb(WHITE).alpha(a);
+        let mut root = div().relative().size_full().rounded(px(26.0 * s)).bg(rgb(GLASS).alpha(0.93)).border_1().border_color(faint(0.22)).text_color(rgb(WHITE));
+        if t.chosen.is_none() {
+            let (w, h) = ((ACROSS - 8.0 + 6.0 * flash) * s, (DOWN - 4.0 + 6.0 * flash) * s);
+            let (x, y) = ((SIDE + ACROSS * (light.0 + 0.5)) * s, (TOP + DOWN * (light.1 + 0.5)) * s);
+            root = root.child(div().absolute().left(px(x - w / 2.0)).top(px(y - h / 2.0)).w(px(w)).h(px(h)).rounded(px(14.0 * s)).bg(rgb(CORAL)));
+        }
+        for (row, &lit) in self.rows.iter().enumerate() {
+            for column in 0..COLUMNS {
+                let on = t.chosen.is_none() && (row, column) == (t.row, t.column);
+                let size = if on { 36.0 } else { 26.0 + 3.0 * lit };
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px((SIDE + ACROSS * column as f32) * s))
+                        .top(px((TOP + DOWN * row as f32) * s))
+                        .w(px(ACROSS * s))
+                        .h(px(DOWN * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(size * s))
+                        .line_height(px(size * 1.2 * s))
+                        .font_weight(if on { FontWeight::BOLD } else { FontWeight::SEMIBOLD })
+                        .text_color(if on { rgb(GLASS).into() } else { Hsla::from(faint(0.5 + 0.5 * lit)) })
+                        .child(key(row, column, t.capitals, t.more).to_string()),
+                );
+            }
+        }
+        for (i, name) in ["LT", "RT"].into_iter().enumerate() {
+            let y = TOP + DOWN * (NUMBERS + i) as f32;
+            root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(button(s, name, (GRAY, WHITE))));
+        }
+        // The word as it's typed, then what could come of it.
+        let chip = |on: bool| div().h(px(44.0 * s)).px(px(16.0 * s)).flex().items_center().rounded(px(14.0 * s)).whitespace_nowrap().when(on, |d| d.bg(rgb(CORAL)).text_color(rgb(GLASS)));
+        let mut words = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(px(6.0 * s)).text_size(px(24.0 * s)).font_weight(FontWeight::SEMIBOLD);
+        if !t.word.is_empty() {
+            words = words.child(chip(false).border_1().border_color(faint(0.4)).child(t.word.clone()));
+        }
+        for (i, w) in t.words.iter().enumerate() {
+            words = words.child(chip(t.chosen == Some(i)).child(w.clone()));
+        }
+        root = root.child(
+            div().absolute().top(px(14.0 * s)).left_0().w_full().h(px(52.0 * s)).px(px(16.0 * s)).flex().items_center().gap(px(12.0 * s)).child(button(s, "LB", (GRAY, WHITE))).child(words).child(button(s, "RB", (GRAY, WHITE))),
+        );
+        let hint = |name, color, does: &'static str| div().flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does);
+        let capitals = if t.locked { "Capitals locked" } else { "Capitals" };
+        root.child(
+            div().absolute().bottom(px(14.0 * s)).w_full().flex().justify_center().gap(px(24.0 * s)).text_size(px(17.0 * s)).text_color(faint(0.85)).children([
+                hint("A", (0x2f9e44, WHITE), if t.chosen.is_some() { "Select" } else { "Type" }),
+                hint("X", (0x2f7de1, WHITE), "Delete"),
+                hint("Y", (0xf6b91a, GLASS), "Space"),
+                hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }),
+                hint("Press left stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals),
+                hint("Menu", (GRAY, WHITE), "Enter"),
+            ]),
+        )
+    }
+}
+
+/// Smaller where it wouldn't fit across.
+fn scale(near: &ce_platform::Near) -> f32 {
+    (near.height / 1080.0).clamp(0.7, 2.0).min((near.room.2 - near.room.0 - 2.0 * GAP) / WIDTH)
+}
+
+/// Along the bottom, or the top while the pointer is down there.
+fn place(near: &ce_platform::Near, w: f32, h: f32) -> (f32, f32) {
+    let (left, top, right, bottom) = near.room;
+    let low = bottom - GAP - h;
+    ((left + right - w) / 2.0, if near.pointer.1 > low - 60.0 { top + GAP } else { low })
+}
+
+fn open(typing: Typing, cx: &mut App) -> Option<impl Future<Output = Result<WindowHandle<Board>>> + use<>> {
+    let near = ce_platform::near_pointer()?;
+    let scale = scale(&near);
+    let (w, h) = (WIDTH * scale, HEIGHT * scale);
+    let (x, y) = place(&near, w, h);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) })),
+        display_id: Some(DisplayId::new(near.screen)),
+        titlebar: None,
+        window_background: WindowBackgroundAppearance::Transparent,
+        focus: false,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        inactive_frame_interval: None,
+        ..Default::default()
+    };
+    Some(cx.open_window(options, move |window, cx| {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            #[cfg(target_os = "macos")]
+            Ok(RawWindowHandle::AppKit(h)) => ce_platform::float(h.ns_view.as_ptr()),
+            #[cfg(windows)]
+            Ok(RawWindowHandle::Win32(h)) => ce_platform::float(h.hwnd.get() as _),
+            _ => {}
+        }
+        cx.new(|_| Board::new(typing, scale))
+    }))
+}
+
+/// The second copy's whole life.
+pub fn run() {
+    let app = gpui_kit::application();
+    // On a Mac, an app with no Dock icon that isn't brought to the front.
+    #[cfg(target_os = "macos")]
+    let app = app.with_windowing(WindowingRequest::Headless);
+    app.with_quit_mode(QuitMode::Explicit).run(|cx| {
+        ce_platform::stay_responsive();
+        let (tell, told) = async_channel::unbounded();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let _ = tell.send_blocking(from_line(&line));
+            }
+            // The app has gone.
+            std::process::exit(0);
+        });
+        cx.spawn(async move |cx| {
+            let mut window: Option<WindowHandle<Board>> = None;
+            while let Ok(mut typing) = told.recv().await {
+                // Only the newest matters.
+                while let Ok(newer) = told.try_recv() {
+                    typing = newer;
+                }
+                window = match (window, typing) {
+                    (Some(w), Some(t)) => w
+                        .update(cx, |board, _, cx| {
+                            board.set(t);
+                            cx.notify();
+                        })
+                        .is_ok()
+                        .then_some(w),
+                    (Some(w), None) => {
+                        let _ = w.update(cx, |_, window, _| window.remove_window());
+                        None
+                    }
+                    (None, Some(t)) => match cx.update(|cx| open(t, cx)) {
+                        Some(opening) => match opening.await {
+                            Ok(w) => Some(w),
+                            // The app sees this copy end, and stops typing.
+                            Err(_) => std::process::exit(1),
+                        },
+                        None => std::process::exit(1),
+                    },
+                    (None, None) => None,
+                };
+            }
+        })
+        .detach();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Typing, from_line, place, to_line};
+
+    #[test]
+    fn what_to_show_survives_the_pipe() {
+        let words = vec!["the".into(), "I'm".into()];
+        for (word, words, chosen) in [("th", words.clone(), None), ("th", words, Some(1)), ("", vec![], None)] {
+            let t = Typing { row: 3, column: 12, capitals: true, more: false, locked: true, typed: 12, private: false, word: word.into(), words, chosen };
+            assert_eq!(from_line(&to_line(&t)), Some(t));
+        }
+        assert_eq!(from_line("-"), None);
+    }
+
+    #[test]
+    fn the_keyboard_never_covers_the_pointer_or_leaves_the_screen() {
+        for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (1512.0, 982.0), (1080.0, 1920.0)] {
+            // A second screen, which needn't start at nothing.
+            for (left, top) in [(0.0, 0.0), (-1920.0, 200.0)] {
+                for i in 0..=20 {
+                    for j in 0..=20 {
+                        let pointer = (left + w * i as f32 / 20.0, top + h * j as f32 / 20.0);
+                        let near = ce_platform::Near { screen: 0, pointer, room: (left, top, left + w, top + h - 48.0), height: h };
+                        let s = super::scale(&near);
+                        let (pw, ph) = (super::WIDTH * s, super::HEIGHT * s);
+                        let (x, y) = place(&near, pw, ph);
+                        assert!(x >= left && y >= top && x + pw <= left + w + 0.1 && y + ph <= top + h - 47.9, "{near:?} {x},{y}");
+                        let over = pointer.0 > x && pointer.0 < x + pw && pointer.1 > y && pointer.1 < y + ph;
+                        assert!(!over, "{near:?} {x},{y}");
+                    }
+                }
+            }
+        }
+    }
+}

@@ -54,7 +54,7 @@ From reading [Lounger](https://github.com/divyanshchandhok/lounger) v0.1.0 (MIT 
 
 What would make this better, not just open source:
 
-1. **Faster typing.** A two-stick petal keyboard with word suggestions, alongside a modernized spiral.
+1. **Easier typing.** A plain alphabet with word suggestions, and nothing to learn.
 2. **Jump to controls.** Move the pointer straight to the next button or link instead of steering to it. Probably the biggest gain for anyone with limited fine control.
 3. **Action ring.** Hold a button and flick to snap windows, change volume, launch apps, take a screenshot or start dictation.
 4. **Smarter game detection.** It knows a video from a game, so it stays on for movies.
@@ -64,17 +64,19 @@ What would make this better, not just open source:
 
 ## Typing, the signature feature
 
-### One spiral, with everything on it
+### A plain alphabet, and words to choose from
 
-Decided 2026-12-26: easy to understand the first time beats fast after practice, and nothing is hidden. Petals (point at one of eight, then press one of four buttons) were built and dropped as too much to learn. They're on the `petals` branch.
+Decided 2026-12-26, after building two others: easy to understand the first time beats fast after practice. Petals (point at one of eight, then press one of four buttons) were too much to learn, and a spiral with everything on it was too much to look at. They're on the `petals` and `spiral` branches.
 
-- Y opens it. Turn either stick to a letter, and A types it. The letter also shows large in the middle.
-- Four turns of 17: a to z, everyday punctuation, 0 to 9, then every other symbol on a US keyboard. Each is 21° wide, against about 17° in Lounger's, which had 42 keys on two turns.
-- LT jumps to the numbers and RT to the symbols, and the same one again goes back.
-- X deletes, Y is space, B closes, as on Xbox's own keyboard. Menu is Enter. LB or RB is capitals: held, tapped for one letter, or tapped twice to lock.
-- For one hand, or without the sticks: a stick's own press types too, and the d-pad steps along.
+- Y opens a strip along the bottom of the screen, or the top while the pointer is down there. The alphabet is in two rows of 13, with numbers and symbols below. Two rows halve the travel of one: 3.4 moves a letter against 6.7, measured on our own docs.
+- One place is lit, and **A takes whatever is lit**. A flick or a d-pad press moves one, holding goes on, and further is faster.
+- Words are in a row above: the word as typed, then up to four that go on from it or fix a slip. The bumpers move along them, or up from the top row does.
+- **Nothing typed ever changes unless a word is selected**, and X right after puts it back.
+- X deletes, Y is space, B steps back and then closes, Menu is Enter. LT and RT jump to the numbers and symbols. Pressing the left stick is Shift: held, tapped for one, or tapped twice to lock.
+- Sentences after the first start with a capital by themselves.
+- No suggestions in password boxes, or until it's known not to be one. What's typed is kept only in memory, and only while the keyboard is open.
 
-Next: starting near likely letters and giving them more room, word suggestions, accents and other layouts.
+Next: guessing the next word, more languages and layouts, accents, and learning words for those who turn it on.
 
 ### Around it
 
@@ -92,7 +94,7 @@ We'll build a small typing test into the app and use it to choose the default. T
 
 | | First 10 minutes | After 2 hours |
 |---|---|---|
-| Spiral | 6 wpm | 11 wpm |
+| Typing | 6 wpm | 11 wpm |
 | Uncorrected errors | under 2% | under 1% |
 
 ## Architecture
@@ -173,7 +175,7 @@ A command-line build that moves the pointer, clicks, scrolls and sends keys.
 - Layers, tap versus hold, double tap and chords
 - Our own Switch 2 Pro wake-up on macOS, since SDL's needs admin rights there. Working in `spikes/pad-probe`
 - D-pad keeps the first direction until release, for menus and arrow keys, and changes only once another direction has been held alone for about 80 ms (adjustable). Diagonals stay available as a setting
-- Defaults that fit the controller's own controls. An N64 pad has no right stick, stick clicks or ABXY diamond, so scrolling and petal typing need another way in
+- Defaults that fit the controller's own controls. An N64 pad has no right stick, stick clicks or ABXY diamond, so scrolling needs another way in
 - Notice a controller that connects but never sends anything, and say what to try. An 8BitDo Pro 2 in S mode does this over USB; D mode works
 - Triggers that learn their real range, per controller and per trigger. An Elite 2 on hand tops out at 12% on one profile
 - Works with several controllers, hot-plugging, sleep and wake
@@ -221,7 +223,7 @@ Early on purpose: signing, permissions and updates hide surprises.
 
 ### Phase 3: Typing
 
-- The spiral
+- The alphabet and its words
 - Suggestions, active system layout, accents, symbols, emoji
 - Placement near the text cursor, themes, rumble ticks
 - Built-in typing test, with results kept on the device
@@ -355,7 +357,7 @@ Known limit to document: software that can create a virtual controller could sti
 
 ## Next
 
-**Building the real app since 2026-12-26**, Mac and Windows first, in this order: pointer, clicks and scrolling with a menu bar or tray icon (built, being tried by hand); installers, settings and starting at sign-in (built; installing, replacing a running copy and uninstalling tried on Windows, unsigned); a signed v0.1.0 (published 2026-12-26); then a spiral that types, updates, game detection and admin prompts.
+**Building the real app since 2026-12-26**, Mac and Windows first, in this order: pointer, clicks and scrolling with a menu bar or tray icon (built, being tried by hand); installers, settings and starting at sign-in (built; installing, replacing a running copy and uninstalling tried on Windows, unsigned); a signed v0.1.0 (published 2026-12-26); then an alphabet that types, updates, game detection and admin prompts.
 
 **Admin prompts are a separate, optional install:** a switch in settings, "Work at admin prompts", puts a small signed helper in Program Files after one admin prompt. The app itself never needs admin rights.
 
