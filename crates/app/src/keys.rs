@@ -191,7 +191,7 @@ impl Drop for Keyboard {
 /// Words have no tabs in them.
 fn to_line(t: &Typing) -> String {
     let b = |b: bool| b as usize;
-    let mut line = format!("{} {} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), b(t.off), t.chosen.unwrap_or(WORDS + 1), t.word);
+    let mut line = format!("{} {} {} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), b(t.off), b(t.done), t.chosen.unwrap_or(WORDS + 1), t.word);
     for w in &t.words {
         line += "\t";
         line += w;
@@ -202,10 +202,10 @@ fn to_line(t: &Typing) -> String {
 fn from_line(line: &str) -> Option<Typing> {
     let mut parts = line.split('\t');
     let n: Vec<usize> = parts.next()?.split(' ').map(|w| w.parse().ok()).collect::<Option<_>>()?;
-    let &[row, column, capitals, more, locked, typed, private, off, chosen] = &n[..] else { return None };
+    let &[row, column, capitals, more, locked, typed, private, off, done, chosen] = &n[..] else { return None };
     let (word, words) = (parts.next()?.into(), parts.map(String::from).collect::<Vec<_>>());
     let chosen = Some(chosen).filter(|c| *c <= words.len());
-    Some(Typing { row, column, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, off: off != 0, word, words, chosen })
+    Some(Typing { row, column, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, off: off != 0, done: done != 0, word, words, chosen })
 }
 
 /// On a screen 1080 high.
@@ -359,7 +359,7 @@ impl Render for Board {
             words = words.child(div().font_weight(FontWeight::NORMAL).text_size(px(18.0 * s)).text_color(faint(0.7)).child("Suggestions are off here"));
         }
         if !t.word.is_empty() {
-            words = words.child(chip(0).flex_none().border_1().border_color(rgb(CORAL)).child(ending(&t.word)));
+            words = words.child(chip(0).flex_none().border_1().border_color(if t.done && t.chosen != Some(0) { faint(0.3) } else { rgb(CORAL) }).child(ending(&t.word)));
         }
         for (i, w) in t.words.iter().enumerate() {
             words = words.child(chip(i + 1).child(w.clone()));
@@ -517,7 +517,7 @@ mod tests {
     fn what_to_show_survives_the_pipe() {
         let words = vec!["the".into(), "I'm".into()];
         for (word, words, chosen) in [("th", words.clone(), None), ("th", words.clone(), Some(0)), ("th", words, Some(2)), ("a@b", vec![], Some(0)), ("", vec![], None)] {
-            let t = Typing { row: 3, column: 12, capitals: true, more: false, locked: true, typed: 12, private: false, off: true, word: word.into(), words, chosen };
+            let t = Typing { row: 3, column: 12, capitals: true, more: false, locked: true, typed: 12, private: false, off: true, done: true, word: word.into(), words, chosen };
             assert_eq!(from_line(&to_line(&t)), Some(t));
         }
         assert_eq!(from_line("-"), None);

@@ -394,19 +394,20 @@ fn bumpers_move_along_the_words_and_a_takes_whats_lit() {
     assert_eq!(e.typing().unwrap().chosen, Some(2));
     push(&mut e, Button::South, at + 30);
     at += 100;
-    // One space, though Y was pressed out of habit, and none before a comma.
-    spell(&mut e, " is", &mut at);
+    // The space comes with the next word, and not before a comma.
+    assert_eq!(e.typing().unwrap().word, "that");
+    spell(&mut e, "is", &mut at);
     push(&mut e, Button::RightShoulder, at + 10);
     push(&mut e, Button::South, at + 20);
     at += 100;
     let words = text(e.take());
     assert!(words.starts_with("that is"), "{words}");
     spell(&mut e, ",", &mut at);
-    assert_eq!(e.take(), [Out::Tap(Tap::Backspace), Out::Type(',')]);
+    assert_eq!(e.take(), [Out::Type(',')]);
 }
 
 #[test]
-fn nothing_typed_changes_unless_a_word_is_picked_and_x_takes_that_back() {
+fn nothing_typed_changes_unless_a_word_is_picked_and_theres_a_way_back() {
     let (mut e, mut at) = (open(), 0);
     spell(&mut e, "say teh", &mut at);
     let before = e.take();
@@ -415,12 +416,15 @@ fn nothing_typed_changes_unless_a_word_is_picked_and_x_takes_that_back() {
     push(&mut e, Button::RightShoulder, at + 10);
     push(&mut e, Button::South, at + 20);
     let picked = e.take();
-    assert_eq!(text([before.clone(), picked.clone()].concat()), "say the ");
-    push(&mut e, Button::West, at + 30);
+    assert_eq!(text([before.clone(), picked.clone()].concat()), "say the");
+    assert_eq!(e.typing().unwrap().words[0], "teh");
+    push(&mut e, Button::RightShoulder, at + 30);
+    push(&mut e, Button::South, at + 35);
     let back = e.take();
     assert_eq!(text([before, picked, back].concat()), "say teh");
     assert_eq!(e.typing().unwrap().word, "teh");
-    // And from then on X only deletes.
+    assert_eq!(e.typing().unwrap().words[0], "the");
+    // X only ever deletes one.
     push(&mut e, Button::West, at + 40);
     assert_eq!(e.take()[0], Out::Hold { what: Hold::Backspace, down: true });
     assert_eq!(e.typing().unwrap().word, "te");
@@ -494,12 +498,28 @@ fn up_starts_at_the_word_as_typed_and_a_sends_it_whatever_it_is() {
         assert_eq!(e.typing().unwrap().chosen, Some(0));
         push(&mut e, Button::South, at + 10);
         let sent = e.take();
-        assert_eq!(text(sent.clone()), format!("{what} "));
+        assert_eq!(text(sent.clone()), what);
         let t = e.typing().unwrap();
-        assert!(t.chosen.is_none() && t.word.is_empty(), "ready for the next");
-        push(&mut e, Button::West, at + 20);
-        assert_eq!(text([sent, e.take()].concat()), what);
+        assert!(t.chosen.is_none() && t.done, "ready for the next");
+        // The space comes with it, just the once.
+        let mut twin = open();
+        let mut then = 0;
+        spell(&mut twin, what, &mut then);
+        twin.clicked(Click::Word(0), ms(then));
+        twin.clicked(Click::Space, ms(then));
+        twin.clicked(Click::Key(0, 0), ms(then));
+        let a = if what == "?" { "A" } else { "a" };
+        assert_eq!(text(twin.take()), format!("{what} {a}"));
+        e.clicked(Click::Key(0, 0), ms(at + 20));
+        e.clicked(Click::Key(0, 1), ms(at + 30));
+        assert_eq!(text([sent, e.take()].concat()), format!("{what} {a}b"));
+        for left in [" a", " ", ""] {
+            e.clicked(Click::Delete(true), ms(at + 40));
+            e.clicked(Click::Delete(false), ms(at + 50));
+            assert_eq!(e.take().len(), 2, "X is one letter, or the space: {left:?}");
+        }
         assert_eq!(e.typing().unwrap().word, what);
+        assert!(!e.typing().unwrap().done);
     }
 }
 
@@ -602,10 +622,10 @@ fn a_mouse_can_do_all_of_it() {
     assert_eq!(e.take(), [], "there's no such word");
     let want = e.typing().unwrap().words[1].clone();
     click(&mut e, Click::Word(2));
-    assert_eq!(format!("te{}", text(e.take())), want + " ");
+    assert_eq!(format!("te{}", text(e.take())), want);
     click(&mut e, Click::Jump(NUMBERS));
     click(&mut e, Click::Press);
-    assert_eq!(typed(&mut e), "1");
+    assert_eq!(typed(&mut e), " 1");
     // Held, it goes on, and closing lets go.
     e.clicked(Click::Delete(true), ms(90_000));
     assert!(e.click_held() && e.busy());

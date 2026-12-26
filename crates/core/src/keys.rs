@@ -89,6 +89,8 @@ pub struct Typing {
     pub off: bool,
     /// What's been typed since the last space, whatever it is.
     pub word: String,
+    /// It's finished, and the next one will bring a space.
+    pub done: bool,
     /// What could come of it.
     pub words: Vec<String>,
     /// What's lit above, in place of a letter: the word as typed, then `words`.
@@ -125,14 +127,6 @@ pub enum Click {
     Close,
 }
 
-/// A word just picked, for X to take back.
-struct Picked {
-    typed: String,
-    /// How many letters picking it added, and what it took away first.
-    added: usize,
-    erased: String,
-}
-
 pub(crate) struct Keys {
     row: usize,
     column: usize,
@@ -152,7 +146,9 @@ pub(crate) struct Keys {
     checked: bool,
     words: Vec<String>,
     chosen: Option<usize>,
-    picked: Option<Picked>,
+    /// The word is finished, and this is what it was before that. The next one
+    /// brings a space.
+    done: Option<String>,
 }
 
 impl Default for Keys {
@@ -173,7 +169,7 @@ impl Default for Keys {
             checked: false,
             words: Vec::new(),
             chosen: None,
-            picked: None,
+            done: None,
         }
     }
 }
@@ -317,10 +313,10 @@ impl Keys {
         let c = key(self.row, self.column, self.capitals(), self.more());
         self.shift.typed();
         self.typed += 1;
-        // Picking a word added a space, which these don't want before them.
-        if self.picked.take().is_some() && ".,?!:;)".contains(c) {
-            self.text.pop();
-            out.push(Out::Tap(Tap::Backspace));
+        // As phones do it: the space after a finished word comes with the next.
+        if self.done.take().is_some() && (c.is_alphanumeric() || "(&#$€£¥".contains(c)) {
+            self.text.push(' ');
+            out.push(Out::Type(' '));
         }
         self.text.push(c);
         out.push(Out::Type(c));
@@ -329,61 +325,43 @@ impl Keys {
 
     fn pick(&mut self, n: usize, out: &mut Vec<Out>) {
         let typed = self.word().to_string();
-        // The first is what's there already, and only wants its space.
-        let Some(word) = (if n == 0 { Some(typed.clone()) } else { self.words.get(n - 1).cloned() }) else { return };
-        let same = typed.chars().zip(word.chars()).take_while(|(a, b)| a == b).count();
-        let erased: String = typed.chars().skip(same).collect();
-        let added: String = word.chars().skip(same).chain([' ']).collect();
-        out.extend(erased.chars().map(|_| Out::Tap(Tap::Backspace)));
-        out.extend(added.chars().map(Out::Type));
-        self.text.truncate(self.text.len() - typed.len());
-        self.text.push_str(&word);
-        self.text.push(' ');
+        // The first is there already, and is only finished.
+        if let Some(word) = n.checked_sub(1).and_then(|n| self.words.get(n)).cloned() {
+            let same = typed.chars().zip(word.chars()).take_while(|(a, b)| a == b).count();
+            out.extend(typed.chars().skip(same).map(|_| Out::Tap(Tap::Backspace)));
+            out.extend(word.chars().skip(same).map(Out::Type));
+            self.text.truncate(self.text.len() - typed.len());
+            self.text.push_str(&word);
+        }
         self.typed += 1;
+        self.done = Some(typed);
         self.look();
-        self.picked = Some(Picked { typed, added: added.chars().count(), erased });
     }
 
     pub fn space(&mut self, out: &mut Vec<Out>) {
-        // There's one already.
-        if self.picked.take().is_none() {
-            self.text.push(' ');
-            out.push(Out::Type(' '));
-        }
+        self.done = None;
+        self.text.push(' ');
+        out.push(Out::Type(' '));
         self.look();
     }
 
     pub fn enter(&mut self, out: &mut Vec<Out>) {
-        self.picked = None;
+        self.done = None;
         self.text.push('\n');
         out.push(Out::Tap(Tap::Enter));
         self.look();
     }
 
-    /// Takes back a word just picked. False if there isn't one.
-    pub fn undo(&mut self, out: &mut Vec<Out>) -> bool {
-        let Some(p) = self.picked.take() else { return false };
-        out.extend((0..p.added).map(|_| Out::Tap(Tap::Backspace)));
-        out.extend(p.erased.chars().map(Out::Type));
-        self.text.pop();
-        let word = self.text.rfind(char::is_whitespace).map_or(0, |i| i + 1);
-        let word = word.max(self.text.len() - self.word().len());
-        self.text.truncate(word);
-        self.text.push_str(&p.typed);
-        self.look();
-        true
-    }
-
     /// A letter was deleted.
     pub fn deleted(&mut self) {
-        self.picked = None;
+        self.done = None;
         self.text.pop();
         self.look();
     }
 
     /// The text cursor may be somewhere else now.
     pub fn moved(&mut self) {
-        self.picked = None;
+        self.done = None;
         self.text.clear();
         self.look();
     }
@@ -417,8 +395,14 @@ impl Keys {
         }
         self.chosen = None;
         self.words = if self.private { Vec::new() } else { words::suggest(self.word(), WORDS) };
+        // The way back from a word that replaced it.
+        if let Some(before) = self.done.clone().filter(|b| !b.is_empty() && b != self.word()) {
+            self.words.retain(|w| *w != before);
+            self.words.insert(0, before);
+            self.words.truncate(WORDS);
+        }
         let done = self.text.trim_end();
-        self.auto = !self.private && done.len() < self.text.len() && done.ends_with(['.', '?', '!']);
+        self.auto = !self.private && (done.len() < self.text.len() || self.done.is_some()) && done.ends_with(['.', '?', '!']);
     }
 
     pub fn show(&self) -> Typing {
@@ -432,6 +416,7 @@ impl Keys {
             private: self.private,
             off: self.private && self.checked,
             word: self.typed_word().into(),
+            done: self.done.is_some(),
             words: self.words.clone(),
             chosen: self.chosen,
         }

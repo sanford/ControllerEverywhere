@@ -413,9 +413,7 @@ impl Engine {
     }
 
     fn erase(&mut self, pad: PadId, now: Duration) {
-        if let Some((_, keys)) = &mut self.typing
-            && !keys.undo(&mut self.out)
-        {
+        if let Some((_, keys)) = &mut self.typing {
             keys.deleted();
             self.hold(Hold::Backspace, pad, Button::West, now);
         }
