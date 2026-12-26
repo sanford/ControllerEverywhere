@@ -76,6 +76,13 @@ impl Tray {
         // Windows cuts a longer one off at 127.
         let tip: String = format!("Controller Everywhere\n{says}").chars().take(120).collect();
         let _ = self.icon.set_tooltip(Some(tip));
-        let _ = self.icon.set_icon_with_as_template(Some(picture(s)), cfg!(target_os = "macos"));
+        // The one for templates does nothing at all on Windows.
+        #[cfg(target_os = "macos")]
+        let set = self.icon.set_icon_with_as_template(Some(picture(s)), true);
+        #[cfg(not(target_os = "macos"))]
+        let set = self.icon.set_icon(Some(picture(s)));
+        if let Err(e) = set {
+            eprintln!("the tray icon didn't change: {e}");
+        }
     }
 }
