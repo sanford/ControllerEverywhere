@@ -1,0 +1,322 @@
+//! macOS. Events are sent as if from hardware, the route that reached every
+//! prompt in `docs/test-runs/0.4-macos.md`.
+
+use std::ffi::c_void;
+use std::time::{Duration, Instant};
+
+use cc_core::{Hold, Tap};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Rect {
+    origin: Point,
+    size: Point,
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    static kAXTrustedCheckOptionPrompt: *const c_void;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    fn CGEventSourceCreate(state: i32) -> *mut c_void;
+    fn CGEventCreate(source: *const c_void) -> *mut c_void;
+    fn CGEventGetLocation(event: *const c_void) -> Point;
+    fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: Point, button: u32) -> *mut c_void;
+    fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> *mut c_void;
+    fn CGEventCreateScrollWheelEvent2(source: *const c_void, units: u32, count: u32, w1: i32, w2: i32, w3: i32) -> *mut c_void;
+    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+    fn CGEventSetFlags(event: *mut c_void, flags: u64);
+    fn CGEventPost(tap: u32, event: *const c_void);
+    fn CGGetDisplaysWithPoint(at: Point, max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayBounds(display: u32) -> Rect;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFBooleanTrue: *const c_void;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFDictionaryCreate(alloc: *const c_void, keys: *const *const c_void, values: *const *const c_void, n: isize, k: *const c_void, v: *const c_void) -> *const c_void;
+    fn CFRelease(object: *const c_void);
+}
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {}
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const std::ffi::c_char) -> *mut c_void;
+    fn sel_registerName(name: *const std::ffi::c_char) -> *mut c_void;
+    fn objc_msgSend();
+}
+
+const CLICK_STATE: u32 = 1;
+const AUTOREPEAT: u32 = 8;
+const COMMAND: u64 = 0x0010_0000;
+const COMMAND_KEY: u16 = 55;
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
+/// Mouse button number, and the kinds for down, up and dragged.
+fn mouse_button(h: Hold) -> Option<(u32, u32, u32, u32)> {
+    match h {
+        Hold::LeftClick => Some((0, 1, 2, 6)),
+        Hold::RightClick => Some((1, 3, 4, 7)),
+        Hold::MiddleClick => Some((2, 25, 26, 27)),
+        _ => None,
+    }
+}
+
+fn key(h: Hold) -> u16 {
+    match h {
+        Hold::Enter => 36,
+        Hold::Left => 123,
+        Hold::Right => 124,
+        Hold::Down => 125,
+        Hold::Up => 126,
+        Hold::LeftClick | Hold::RightClick | Hold::MiddleClick => unreachable!("a mouse button"),
+    }
+}
+
+/// Posts what `make` makes of an event source, once `change` has had it.
+fn post(make: impl FnOnce(*const c_void) -> *mut c_void, change: impl FnOnce(*mut c_void)) {
+    // SAFETY: made, posted and let go here.
+    unsafe {
+        let source = CGEventSourceCreate(1);
+        let e = make(source);
+        if !e.is_null() {
+            change(e);
+            CGEventPost(0, e);
+            CFRelease(e);
+        }
+        if !source.is_null() {
+            CFRelease(source);
+        }
+    }
+}
+
+fn mouse(kind: u32, at: Point, button: u32, clicks: i64) {
+    post(
+        |s| unsafe { CGEventCreateMouseEvent(s, kind, at, button) },
+        |e| {
+            if clicks > 0 {
+                unsafe { CGEventSetIntegerValueField(e, CLICK_STATE, clicks) }
+            }
+        },
+    );
+}
+
+fn keyboard(code: u16, down: bool, repeat: bool, flags: Option<u64>) {
+    post(
+        |s| unsafe { CGEventCreateKeyboardEvent(s, code, down) },
+        |e| unsafe {
+            if repeat {
+                CGEventSetIntegerValueField(e, AUTOREPEAT, 1);
+            }
+            if let Some(f) = flags {
+                CGEventSetFlags(e, f);
+            }
+        },
+    );
+}
+
+fn pointer() -> Point {
+    // SAFETY: an event made to read where the pointer is, then let go.
+    unsafe {
+        let e = CGEventCreate(std::ptr::null());
+        if e.is_null() {
+            return Point::default();
+        }
+        let p = CGEventGetLocation(e);
+        CFRelease(e);
+        p
+    }
+}
+
+fn on_a_display(p: Point) -> bool {
+    let (mut id, mut n) = (0, 0);
+    unsafe { CGGetDisplaysWithPoint(p, 1, &mut id, &mut n) == 0 && n > 0 }
+}
+
+#[derive(Default)]
+pub struct Output {
+    /// Where we put the pointer, finer than it's reported.
+    at: Point,
+    /// The mouse button held, for a move to be its drag.
+    dragging: Option<Hold>,
+    last_click: Option<(Hold, Instant, Point, i64)>,
+    scroll: Point,
+    scale: Option<(f64, Instant)>,
+}
+
+impl Output {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Points here for each on a screen 1080 high.
+    fn scale(&mut self) -> f64 {
+        match self.scale {
+            Some((s, at)) if at.elapsed() < Duration::from_secs(5) => s,
+            _ => {
+                let h = unsafe { CGDisplayBounds(CGMainDisplayID()) }.size.y;
+                let s = if h > 0.0 { (h / 1080.0).clamp(0.6, 3.0) } else { 1.0 };
+                self.scale = Some((s, Instant::now()));
+                s
+            }
+        }
+    }
+
+    pub fn move_by(&mut self, dx: f32, dy: f32) {
+        let real = pointer();
+        // Moved by something else, a mouse for one: go on from there.
+        if (real.x - self.at.x).abs() > 1.5 || (real.y - self.at.y).abs() > 1.5 {
+            self.at = real;
+        }
+        let s = self.scale();
+        let (x, y) = (self.at.x + dx as f64 * s, self.at.y + dy as f64 * s);
+        // Off the edge one way, it still slides along it the other.
+        let to = [Point { x, y }, Point { x, y: self.at.y }, Point { x: self.at.x, y }].into_iter().find(|p| on_a_display(*p));
+        let Some(to) = to else { return };
+        self.at = to;
+        let (kind, button) = self.dragging.and_then(mouse_button).map_or((5, 0), |b| (b.3, b.0));
+        mouse(kind, to, button, 0);
+    }
+
+    pub fn scroll(&mut self, dx: f32, dy: f32) {
+        self.scroll.x += dx as f64;
+        self.scroll.y += dy as f64;
+        let (x, y) = (self.scroll.x.trunc(), self.scroll.y.trunc());
+        if x != 0.0 || y != 0.0 {
+            self.scroll.x -= x;
+            self.scroll.y -= y;
+            // In pixels. Up and left are positive here.
+            post(|s| unsafe { CGEventCreateScrollWheelEvent2(s, 0, 2, -y as i32, -x as i32, 0) }, |_| {});
+        }
+    }
+
+    pub fn hold(&mut self, what: Hold, down: bool) {
+        let Some((button, press, lift, _)) = mouse_button(what) else { return keyboard(key(what), down, false, None) };
+        let (at, now) = (pointer(), Instant::now());
+        if down {
+            let again = self.last_click.filter(|(h, t, p, _)| *h == what && now - *t < DOUBLE_CLICK && (p.x - at.x).hypot(p.y - at.y) < 6.0);
+            let n = again.map_or(1, |c| c.3 + 1);
+            self.last_click = Some((what, now, at, n));
+            self.dragging = Some(what);
+            mouse(press, at, button, n);
+        } else {
+            if self.dragging == Some(what) {
+                self.dragging = None;
+            }
+            mouse(lift, at, button, self.last_click.filter(|c| c.0 == what).map_or(1, |c| c.3));
+        }
+    }
+
+    /// macOS never refuses a release, so there's none to try again.
+    pub fn settle(&mut self) {}
+
+    pub fn repeat(&mut self, what: Hold) {
+        if mouse_button(what).is_none() {
+            keyboard(key(what), true, true, None);
+        }
+    }
+
+    pub fn tap(&mut self, what: Tap) {
+        let (code, command) = match what {
+            Tap::Escape => (53, false),
+            Tap::Back => (33, true),
+            Tap::Forward => (30, true),
+            Tap::Launcher => (49, true),
+        };
+        if command {
+            keyboard(COMMAND_KEY, true, false, Some(COMMAND));
+        }
+        for down in [true, false] {
+            keyboard(code, down, false, command.then_some(COMMAND));
+        }
+        if command {
+            keyboard(COMMAND_KEY, false, false, Some(0));
+        }
+    }
+}
+
+/// Lets go of something another process left held.
+pub fn release(what: Hold) {
+    match mouse_button(what) {
+        Some((button, _, lift, _)) => mouse(lift, pointer(), button, 1),
+        None => keyboard(key(what), false, false, None),
+    }
+}
+
+fn trusted(ask: bool) -> bool {
+    // SAFETY: a dictionary of one constant, made and let go.
+    unsafe {
+        if !ask {
+            return AXIsProcessTrustedWithOptions(std::ptr::null());
+        }
+        let options = CFDictionaryCreate(std::ptr::null(), &kAXTrustedCheckOptionPrompt, &kCFBooleanTrue, 1, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks);
+        let ok = AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+        ok
+    }
+}
+
+/// Whether macOS lets this app move the pointer and press keys.
+pub fn allowed() -> bool {
+    trusted(false)
+}
+
+/// Has macOS show its own prompt for that.
+pub fn ask_permission() {
+    trusted(true);
+}
+
+pub fn prepare() {}
+
+/// Keeps macOS from slowing down an app that has no window in front.
+pub fn stay_responsive() {
+    type Get = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type Text = unsafe extern "C" fn(*mut c_void, *mut c_void, *const std::ffi::c_char) -> *mut c_void;
+    type Begin = unsafe extern "C" fn(*mut c_void, *mut c_void, u64, *mut c_void) -> *mut c_void;
+    #[allow(clippy::missing_transmute_annotations)]
+    // SAFETY: documented Foundation calls with their real signatures. The
+    // activity is kept for as long as the app runs.
+    unsafe {
+        let send = objc_msgSend as unsafe extern "C" fn();
+        let (get, text, begin): (Get, Text, Begin) = (std::mem::transmute(send), std::mem::transmute(send), std::mem::transmute(send));
+        let info = get(objc_getClass(c"NSProcessInfo".as_ptr()), sel_registerName(c"processInfo".as_ptr()));
+        let why = text(objc_getClass(c"NSString".as_ptr()), sel_registerName(c"stringWithUTF8String:".as_ptr()), c"Reading game controllers".as_ptr());
+        // User-initiated, allowing the computer to sleep; latency critical.
+        const OPTIONS: u64 = (0x00FF_FFFF & !(1 << 20)) | 0xFF_0000_0000;
+        let activity = begin(info, sel_registerName(c"beginActivityWithOptions:reason:".as_ptr()), OPTIONS, why);
+        get(activity, sel_registerName(c"retain".as_ptr()));
+    }
+}
+
+/// So that Ctrl+C in a terminal ends the app and not its guard.
+pub fn detach(c: &mut std::process::Command) {
+    std::os::unix::process::CommandExt::process_group(c, 0);
+}
+
+pub struct SingleInstance(#[allow(dead_code)] std::fs::File);
+
+impl SingleInstance {
+    /// `None` when another copy is running. Freed by the system if this one dies.
+    pub fn take() -> Option<Self> {
+        use std::os::fd::AsRawFd;
+        let path = std::env::temp_dir().join("controller-controller.lock");
+        let file = std::fs::File::options().create(true).truncate(false).write(true).open(path).ok()?;
+        (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(Self(file))
+    }
+}
+
+/// macOS has no controller navigation of its own to keep quiet.
+pub struct Quiet;
+impl Quiet {
+    pub fn start() -> Self {
+        Self
+    }
+    pub fn set(&self, _: bool) {}
+}

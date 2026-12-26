@@ -1,0 +1,118 @@
+//! The thread that turns the controller into pointer and keys.
+
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use cc_core::{Engine, Hold, Input, Out, Settings};
+use cc_input::Controllers;
+use cc_platform::{Output, Quiet};
+
+use crate::guard::Guard;
+
+/// What the menu bar icon shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub allowed: bool,
+    pub paused: bool,
+    pub pads: Vec<String>,
+    pub problem: Option<String>,
+}
+
+pub enum Ask {
+    TogglePause,
+    Quit,
+}
+
+/// While something moves, and while nothing does.
+const BUSY: Duration = Duration::from_millis(4);
+const IDLE: Duration = Duration::from_millis(8);
+const NO_PAD: Duration = Duration::from_millis(50);
+
+pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
+    let mut guard = Guard::start(dry);
+    let quiet = Quiet::start();
+    let mut pads = match Controllers::new() {
+        Ok(c) => c,
+        Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
+    };
+    let (mut engine, mut output) = (Engine::new(Settings::default()), Output::new());
+    let mut held: Vec<Hold> = Vec::new();
+    let start = Instant::now();
+    let (mut said, mut allowed, mut checked) = (None, dry || cc_platform::allowed(), Instant::now());
+    if !allowed {
+        cc_platform::ask_permission();
+    }
+    loop {
+        while let Ok(ask) = asks.try_recv() {
+            match ask {
+                Ask::TogglePause => engine.pause(!engine.paused(), None),
+                Ask::Quit => {
+                    engine.release_all();
+                    act(&mut engine, &mut output, &pads, allowed, dry);
+                    guard.say(std::iter::empty());
+                    return;
+                }
+            }
+        }
+        let now = start.elapsed();
+        pads.poll(|i| {
+            match &i {
+                Input::Connected { name, .. } => println!("connected: {name}"),
+                Input::Disconnected { .. } => println!("a controller disconnected"),
+                _ => {}
+            }
+            engine.input(i, now);
+        });
+        engine.tick(now);
+        // Told of a press before it's sent, and of a release after, so dying
+        // at any point in between still gets it let go.
+        guard.say(engine.held().chain(held.iter().copied()));
+        act(&mut engine, &mut output, &pads, allowed, dry);
+        output.settle();
+        held = engine.held().collect();
+        guard.say(held.iter().copied());
+        if checked.elapsed() > Duration::from_secs(if allowed { 5 } else { 1 }) {
+            (allowed, checked) = (dry || cc_platform::allowed(), Instant::now());
+        }
+        let status = Status { allowed, paused: engine.paused(), pads: engine.pads().map(String::from).collect(), problem: None };
+        if said.as_ref() != Some(&status) {
+            // Windows gets its own controller navigation back whenever we're not driving.
+            quiet.set(!status.paused && !status.pads.is_empty());
+            tell(status.clone());
+            said = Some(status);
+        }
+        std::thread::sleep(if engine.busy() {
+            BUSY
+        } else if engine.pads().next().is_some() {
+            IDLE
+        } else {
+            NO_PAD
+        });
+    }
+}
+
+fn act(engine: &mut Engine, output: &mut Output, pads: &Controllers, allowed: bool, dry: bool) {
+    for out in engine.take() {
+        if let Out::Paused { pad, paused } = out {
+            println!("{}", if paused { "paused" } else { "resumed" });
+            // One long buzz for off, a short one for on.
+            if let Some(pad) = pad {
+                pads.rumble(pad, 0.5, if paused { 350 } else { 120 });
+            }
+        }
+        if dry {
+            println!("{out:?}");
+        }
+        if !allowed || dry {
+            continue;
+        }
+        match out {
+            Out::Move { dx, dy } => output.move_by(dx, dy),
+            Out::Scroll { dx, dy } => output.scroll(dx, dy),
+            Out::Hold { what, down } => output.hold(what, down),
+            Out::Repeat(what) => output.repeat(what),
+            Out::Tap(what) => output.tap(what),
+            Out::Paused { .. } => {}
+        }
+    }
+}

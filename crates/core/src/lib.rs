@@ -1,0 +1,388 @@
+//! What each controller input does.
+//!
+//! Input and the time go in, [`Out`] comes out. Nothing here talks to an
+//! operating system or reads a clock, so a recording replays the same way
+//! every time, everywhere.
+
+mod dpad;
+mod trigger;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use dpad::Dpad;
+use trigger::Trigger;
+
+pub type PadId = u32;
+
+/// By position, not by label: Nintendo's B and Xbox's A are both `South`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Button {
+    South,
+    East,
+    West,
+    North,
+    Back,
+    Start,
+    Guide,
+    LeftStick,
+    RightStick,
+    LeftShoulder,
+    RightShoulder,
+    Up,
+    Down,
+    Left,
+    Right,
+    LeftTrigger,
+    RightTrigger,
+    UpperRightPaddle,
+    UpperLeftPaddle,
+    LowerRightPaddle,
+    LowerLeftPaddle,
+    Touchpad,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    LeftX,
+    /// Down is positive, as on screen.
+    LeftY,
+    RightX,
+    RightY,
+    LeftTrigger,
+    RightTrigger,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    Connected { pad: PadId, name: String },
+    Disconnected { pad: PadId },
+    Button { pad: PadId, button: Button, down: bool },
+    /// Sticks from -1 to 1, triggers from 0 to 1.
+    Axis { pad: PadId, axis: Axis, value: f32 },
+}
+
+/// Something that stays down for as long as its button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Hold {
+    LeftClick,
+    RightClick,
+    MiddleClick,
+    Enter,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Hold {
+    pub const ALL: [Hold; 8] = [Hold::LeftClick, Hold::RightClick, Hold::MiddleClick, Hold::Enter, Hold::Up, Hold::Down, Hold::Left, Hold::Right];
+}
+
+/// Something done once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tap {
+    Escape,
+    /// Back and forward in a browser or file window.
+    Back,
+    Forward,
+    /// The Start menu, or Spotlight.
+    Launcher,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Out {
+    /// In points on a screen 1080 high. The platform scales it.
+    Move { dx: f32, dy: f32 },
+    /// Likewise. Down and right are positive.
+    Scroll { dx: f32, dy: f32 },
+    Hold { what: Hold, down: bool },
+    /// A key still down, sent again as a keyboard would.
+    Repeat(Hold),
+    Tap(Tap),
+    /// Said on the controller itself, by rumble.
+    Paused { pad: Option<PadId>, paused: bool },
+}
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub dead_zone: f32,
+    /// Points a second with the stick all the way over.
+    pub pointer_speed: f32,
+    /// How much faster it gets when the stick stays all the way over.
+    pub boost: f32,
+    pub scroll_speed: f32,
+    /// What's left of the pointer's speed with the left trigger all the way in.
+    pub precise: f32,
+    pub repeat_after: Duration,
+    pub repeat_every: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            dead_zone: 0.15,
+            pointer_speed: 1500.0,
+            boost: 1.6,
+            scroll_speed: 1800.0,
+            precise: 0.25,
+            repeat_after: Duration::from_millis(400),
+            repeat_every: Duration::from_millis(45),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Does {
+    Hold(Hold),
+    /// As it goes down.
+    Tap(Tap),
+    /// As it's let go, since it's also half of pausing.
+    TapOnRelease(Tap),
+    Nothing,
+}
+
+fn does(b: Button) -> Does {
+    match b {
+        Button::South | Button::RightTrigger => Does::Hold(Hold::LeftClick),
+        Button::East => Does::Hold(Hold::RightClick),
+        Button::RightStick => Does::Hold(Hold::MiddleClick),
+        Button::West => Does::Hold(Hold::Enter),
+        Button::Up => Does::Hold(Hold::Up),
+        Button::Down => Does::Hold(Hold::Down),
+        Button::Left => Does::Hold(Hold::Left),
+        Button::Right => Does::Hold(Hold::Right),
+        Button::LeftShoulder => Does::Tap(Tap::Back),
+        Button::RightShoulder => Does::Tap(Tap::Forward),
+        Button::Back => Does::TapOnRelease(Tap::Escape),
+        Button::Start => Does::TapOnRelease(Tap::Launcher),
+        // North will open the keyboard. The left trigger slows the pointer.
+        _ => Does::Nothing,
+    }
+}
+
+#[derive(Default)]
+struct Pad {
+    name: String,
+    left: (f32, f32),
+    right: (f32, f32),
+    slow: Trigger,
+    click: Trigger,
+    dpad: Dpad,
+    down: BTreeSet<Button>,
+    /// Back and Start, once they've paused or resumed: letting go does nothing.
+    spent: BTreeSet<Button>,
+}
+
+#[derive(Default)]
+pub struct Engine {
+    pub settings: Settings,
+    pads: BTreeMap<PadId, Pad>,
+    paused: bool,
+    /// What's held, and by which buttons. Let go once the last one is.
+    held: BTreeMap<Hold, BTreeSet<(PadId, Button)>>,
+    repeat: Option<(Hold, Duration)>,
+    all_the_way: Option<Duration>,
+    last: Duration,
+    out: Vec<Out>,
+}
+
+fn tilt(v: (f32, f32), dead: f32) -> (f32, f32, f32) {
+    let m = v.0.hypot(v.1);
+    if m <= dead {
+        return (0.0, 0.0, 0.0);
+    }
+    (v.0 / m, v.1 / m, ((m - dead) / (0.97 - dead)).min(1.0))
+}
+
+impl Engine {
+    pub fn new(settings: Settings) -> Self {
+        Self { settings, ..Default::default() }
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// The names of the controllers connected.
+    pub fn pads(&self) -> impl Iterator<Item = &str> {
+        self.pads.values().map(|p| p.name.as_str())
+    }
+
+    /// What's held down now, for whoever has to let go if this can't.
+    pub fn held(&self) -> impl Iterator<Item = Hold> {
+        self.held.keys().copied()
+    }
+
+    /// Whether it needs turning often: something is moving, or about to.
+    pub fn busy(&self) -> bool {
+        let dead = self.settings.dead_zone;
+        self.repeat.is_some()
+            || self.pads.values().any(|p| p.dpad.waiting() || (!self.paused && (p.left.0.hypot(p.left.1) > dead || p.right.0.hypot(p.right.1) > dead)))
+    }
+
+    /// Everything decided since the last call.
+    pub fn take(&mut self) -> Vec<Out> {
+        std::mem::take(&mut self.out)
+    }
+
+    pub fn pause(&mut self, paused: bool, pad: Option<PadId>) {
+        if self.paused != paused {
+            self.paused = paused;
+            self.release_all();
+            self.out.push(Out::Paused { pad, paused });
+        }
+    }
+
+    pub fn release_all(&mut self) {
+        self.repeat = None;
+        self.all_the_way = None;
+        for what in std::mem::take(&mut self.held).into_keys() {
+            self.out.push(Out::Hold { what, down: false });
+        }
+    }
+
+    pub fn input(&mut self, input: Input, now: Duration) {
+        match input {
+            Input::Connected { pad, name } => {
+                self.forget(pad);
+                self.pads.insert(pad, Pad { name, ..Default::default() });
+            }
+            Input::Disconnected { pad } => self.forget(pad),
+            Input::Button { pad, button, down } => {
+                let Some(p) = self.pads.get_mut(&pad) else { return };
+                if matches!(button, Button::Up | Button::Down | Button::Left | Button::Right) {
+                    p.dpad.input(button, down, now);
+                    self.dpad(pad, now);
+                } else {
+                    self.button(pad, button, down, now);
+                }
+            }
+            Input::Axis { pad, axis, value } => {
+                let Some(p) = self.pads.get_mut(&pad) else { return };
+                let value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
+                match axis {
+                    Axis::LeftX => p.left.0 = value,
+                    Axis::LeftY => p.left.1 = value,
+                    Axis::RightX => p.right.0 = value,
+                    Axis::RightY => p.right.1 = value,
+                    Axis::LeftTrigger => {
+                        p.slow.input(value);
+                    }
+                    Axis::RightTrigger => {
+                        if let Some(down) = p.click.input(value) {
+                            self.button(pad, Button::RightTrigger, down, now);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn forget(&mut self, pad: PadId) {
+        if let Some(p) = self.pads.remove(&pad) {
+            for b in p.down.into_iter().chain(p.dpad.told()) {
+                self.let_go(pad, b);
+            }
+        }
+    }
+
+    fn dpad(&mut self, pad: PadId, now: Duration) {
+        let Some(p) = self.pads.get_mut(&pad) else { return };
+        for (button, down) in p.dpad.turn(now) {
+            self.button(pad, button, down, now);
+        }
+    }
+
+    fn button(&mut self, pad: PadId, button: Button, down: bool, now: Duration) {
+        let Some(p) = self.pads.get_mut(&pad) else { return };
+        let changed = if down { p.down.insert(button) } else { p.down.remove(&button) };
+        if !changed {
+            return;
+        }
+        if down && p.down.contains(&Button::Back) && p.down.contains(&Button::Start) && matches!(button, Button::Back | Button::Start) {
+            p.spent.extend([Button::Back, Button::Start]);
+            return self.pause(!self.paused, Some(pad));
+        }
+        let spent = !down && p.spent.remove(&button);
+        if !down {
+            self.let_go(pad, button);
+        }
+        if self.paused || spent {
+            return;
+        }
+        match does(button) {
+            Does::Hold(what) if down => {
+                let by = self.held.entry(what).or_default();
+                let first = by.is_empty();
+                by.insert((pad, button));
+                if first {
+                    self.out.push(Out::Hold { what, down: true });
+                }
+                if matches!(what, Hold::Up | Hold::Down | Hold::Left | Hold::Right) {
+                    self.repeat = Some((what, now + self.settings.repeat_after));
+                }
+            }
+            Does::Tap(t) if down => self.out.push(Out::Tap(t)),
+            Does::TapOnRelease(t) if !down => self.out.push(Out::Tap(t)),
+            _ => {}
+        }
+    }
+
+    fn let_go(&mut self, pad: PadId, button: Button) {
+        let Does::Hold(what) = does(button) else { return };
+        let Some(by) = self.held.get_mut(&what) else { return };
+        if by.remove(&(pad, button)) && by.is_empty() {
+            self.held.remove(&what);
+            if self.repeat.is_some_and(|r| r.0 == what) {
+                self.repeat = None;
+            }
+            self.out.push(Out::Hold { what, down: false });
+        }
+    }
+
+    /// Moves on to `now`: the pointer, scrolling and key repeats.
+    pub fn tick(&mut self, now: Duration) {
+        // A long gap (the computer slept) must not become a long jump.
+        let dt = now.saturating_sub(self.last).min(Duration::from_millis(50)).as_secs_f32();
+        self.last = now;
+        for pad in self.pads.keys().copied().collect::<Vec<_>>() {
+            self.dpad(pad, now);
+        }
+        if self.paused {
+            return;
+        }
+        if let Some((what, at)) = self.repeat
+            && now >= at
+        {
+            self.out.push(Out::Repeat(what));
+            self.repeat = Some((what, now + self.settings.repeat_every));
+        }
+        let s = &self.settings;
+        // With several controllers, the stick pushed furthest is the one meant.
+        let most = |of: fn(&Pad) -> (f32, f32)| {
+            self.pads.values().map(|p| (tilt(of(p), s.dead_zone), p.slow.amount())).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
+        };
+        let ((x, y, t), slow) = most(|p| p.left);
+        let ((sx, sy, st), _) = most(|p| p.right);
+        if t > 0.0 {
+            // Fine near the middle, quick at the edge, quicker if it stays there.
+            let since = if t > 0.95 && slow == 0.0 { Some(*self.all_the_way.get_or_insert(now)) } else { None };
+            self.all_the_way = since;
+            let ramp = since.map_or(0.0, |at| ((now - at).as_secs_f32() - 0.25).clamp(0.0, 0.5) / 0.5);
+            let v = s.pointer_speed * t * t * (1.0 + (s.boost - 1.0) * ramp) * (1.0 - (1.0 - s.precise) * slow);
+            self.out.push(Out::Move { dx: x * v * dt, dy: y * v * dt });
+        } else {
+            self.all_the_way = None;
+        }
+        if st > 0.0 {
+            // A thumb pushing up is never quite straight.
+            let (sx, sy) = if sx.abs() < sy.abs() * 0.5 { (0.0, sy) } else if sy.abs() < sx.abs() * 0.5 { (sx, 0.0) } else { (sx, sy) };
+            let v = s.scroll_speed * st * st;
+            self.out.push(Out::Scroll { dx: sx * v * dt, dy: sy * v * dt });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

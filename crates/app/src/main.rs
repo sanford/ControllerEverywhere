@@ -1,0 +1,80 @@
+//! Controller Controller: drive your computer with a game controller.
+//!
+//!   --dry-run   print what it would do, and send nothing
+#![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
+
+mod driver;
+mod guard;
+mod tray;
+
+use std::sync::mpsc::channel;
+
+use driver::{Ask, Status};
+use tray::{Chosen, Tray};
+
+fn main() {
+    cc_platform::prepare();
+    if std::env::args().any(|a| a == "--guard") {
+        return guard::run();
+    }
+    let dry = std::env::args().any(|a| a == "--dry-run");
+    let Some(_only) = cc_platform::SingleInstance::take() else {
+        eprintln!("Controller Controller is already running.");
+        return;
+    };
+    let app = gpui_platform::application();
+    // On a Mac, an app with no Dock icon that isn't brought to the front.
+    #[cfg(target_os = "macos")]
+    let app = app.with_windowing(gpui::WindowingRequest::Headless);
+    app.run(move |cx| {
+        cc_platform::stay_responsive();
+        let (ask, asks) = channel();
+        let (tell, told) = async_channel::unbounded::<Option<Status>>();
+        let ended = tell.clone();
+        std::thread::spawn(move || {
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                driver::run(asks, dry, move |s| {
+                    let _ = tell.send_blocking(Some(s));
+                })
+            }));
+            if ran.is_err() {
+                // Dead with something held: the guard lets go as we end.
+                std::process::exit(101);
+            }
+            let _ = ended.send_blocking(None);
+        });
+        let menu = ask.clone();
+        let tray = Tray::new(move |c| {
+            let quit = matches!(c, Chosen::Quit);
+            // The driver ends the app once it has let go of everything. If it's
+            // already gone, there's nothing left to let go.
+            if menu.send(if quit { Ask::Quit } else { Ask::TogglePause }).is_err() && quit {
+                std::process::exit(0);
+            }
+        });
+        let tray = match tray {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("no menu bar icon: {e}");
+                std::process::exit(1);
+            }
+        };
+        cx.spawn(async move |cx| {
+            let _ask = ask;
+            let mut problem = false;
+            while let Ok(said) = told.recv().await {
+                match said {
+                    Some(s) => {
+                        problem = s.problem.is_some();
+                        tray.show(&s);
+                    }
+                    // Kept up, so the reason can be read.
+                    None if problem => continue,
+                    None => break,
+                }
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+}
