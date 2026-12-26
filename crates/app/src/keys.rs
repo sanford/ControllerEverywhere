@@ -207,6 +207,32 @@ fn button(s: f32, name: &'static str, (back, front): (u32, u32)) -> Div {
     div().h(d).min_w(d).when(name.len() > 1, |b| b.px(px(9.0 * s))).rounded_full().flex().flex_none().items_center().justify_center().text_size(px(14.0 * s)).font_weight(FontWeight::BOLD).bg(rgb(back)).text_color(rgb(front)).child(name)
 }
 
+/// A bumper or trigger, shaped like one and quieter than what can be typed.
+fn shoulder(s: f32, name: &'static str) -> Div {
+    let (round, square) = (px(13.0 * s), px(4.0 * s));
+    let (left, right) = match name {
+        "LB" => (round, square),
+        "RB" => (square, round),
+        _ => (round, round),
+    };
+    div()
+        .w(px(36.0 * s))
+        .h(px(if name.ends_with('B') { 20.0 } else { 26.0 } * s))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_tl(left)
+        .rounded_tr(right)
+        .rounded_bl(square)
+        .rounded_br(square)
+        .bg(rgb(0x2b2f37))
+        .text_size(px(12.0 * s))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(0xa9afba))
+        .child(name)
+}
+
 impl Render for Board {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.ease(cx.reduce_motion()) {
@@ -244,7 +270,7 @@ impl Render for Board {
         }
         for (i, name) in ["LT", "RT"].into_iter().enumerate() {
             let y = TOP + DOWN * (NUMBERS + i) as f32;
-            root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(button(s, name, (GRAY, WHITE))));
+            root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(shoulder(s, name)));
         }
         // The word as it's typed, then what could come of it.
         let chip = |on: bool| div().h(px(44.0 * s)).px(px(16.0 * s)).flex().items_center().rounded(px(14.0 * s)).whitespace_nowrap().when(on, |d| d.bg(rgb(CORAL)).text_color(rgb(GLASS)));
@@ -254,7 +280,7 @@ impl Render for Board {
         }
         if !t.word.is_empty() {
             let on = t.chosen == Some(0);
-            words = words.child(chip(on).flex_none().border_1().border_color(if on { rgb(CORAL) } else { faint(0.4) }).child(ending(&t.word)));
+            words = words.child(chip(on).flex_none().border_1().border_color(rgb(CORAL)).child(ending(&t.word)));
         }
         for (i, w) in t.words.iter().enumerate() {
             words = words.child(chip(t.chosen == Some(i + 1)).child(w.clone()));
@@ -284,7 +310,7 @@ impl Render for Board {
         // The bumpers match, a little outside the letters, and the X has the corner.
         let edge = 54.0;
         root = root.child(close).child(
-            div().absolute().top(px(14.0 * s)).left(px(edge * s)).w(px((WIDTH - 2.0 * edge) * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(button(s, "LB", (GRAY, WHITE))).child(words).child(button(s, "RB", (GRAY, WHITE))),
+            div().absolute().top(px(14.0 * s)).left(px(edge * s)).w(px((WIDTH - 2.0 * edge) * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB")).child(words).child(shoulder(s, "RB")),
         );
         let hint = |name, color, does: &'static str| div().flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does);
         let capitals = if t.locked { "Capitals locked" } else { "Capitals" };
