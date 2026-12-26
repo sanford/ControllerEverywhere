@@ -9,6 +9,7 @@ mod driver;
 mod games;
 mod guard;
 mod keys;
+mod one;
 mod settings;
 mod store;
 mod tray;
@@ -44,10 +45,7 @@ fn main() {
         return settings::run();
     }
     let dry = std::env::args().any(|a| a == "--dry-run");
-    let Some(_only) = ce_platform::SingleInstance::take() else {
-        eprintln!("ControllerEverywhere is already running.");
-        return;
-    };
+    let Some(_only) = one::take(store::path().parent().unwrap_or(std::path::Path::new("."))) else { return };
     let app = gpui_platform::application();
     // On a Mac, an app with no Dock icon that isn't brought to the front.
     #[cfg(target_os = "macos")]
@@ -75,6 +73,15 @@ fn main() {
         if !dry && store::first_run(&store::path()) {
             opener.lock().unwrap_or_else(|e| e.into_inner()).open();
         }
+        let (quit, opens) = (ask.clone(), opener.clone());
+        one::listen(store::path().parent().unwrap_or(std::path::Path::new(".")).into(), move |asked| match asked {
+            one::Asked::Quit => {
+                if quit.send(Ask::Quit).is_err() {
+                    std::process::exit(0);
+                }
+            }
+            one::Asked::Settings => opens.lock().unwrap_or_else(|e| e.into_inner()).open(),
+        });
         let tray = Tray::new(move |c| {
             if matches!(c, Chosen::Settings) {
                 return opener.lock().unwrap_or_else(|e| e.into_inner()).open();

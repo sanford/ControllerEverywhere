@@ -499,6 +499,31 @@ pub fn detach(c: &mut std::process::Command) {
     std::os::unix::process::CommandExt::process_group(c, 0);
 }
 
+/// Ends another copy of this app that's running for the same person. Not the
+/// copies it started: its guard lets go of what it held, and they end after it.
+pub fn end_other() {
+    let mut pids = vec![0i32; 8192];
+    // SAFETY: buffers with their sizes, and plain queries.
+    let ours: Vec<(i32, i32)> = unsafe {
+        let n = libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as i32).max(0) as usize;
+        let of = |pid: i32| {
+            let (mut path, mut info): (_, libc::proc_bsdinfo) = ([0u8; 4096], std::mem::zeroed());
+            let length = libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32).max(0) as usize;
+            let size = size_of::<libc::proc_bsdinfo>() as i32;
+            let known = path[..length].ends_with(b"/ControllerEverywhere") && libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) == size;
+            (known && info.pbi_uid == libc::getuid()).then_some((pid, info.pbi_ppid as i32))
+        };
+        pids.iter().take(n).filter_map(|p| of(*p)).collect()
+    };
+    let me = std::process::id() as i32;
+    for (pid, parent) in &ours {
+        if *pid != me && !ours.iter().any(|(p, _)| p == parent) {
+            // SAFETY: one of our own programs, by its path.
+            unsafe { libc::kill(*pid, libc::SIGTERM) };
+        }
+    }
+}
+
 pub struct SingleInstance(#[allow(dead_code)] std::fs::File);
 
 impl SingleInstance {

@@ -7,7 +7,9 @@ use ce_core::{Hold, Tap};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW};
-use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -500,6 +502,45 @@ fn wide(s: &str) -> Vec<u16> {
 /// So the guard has no window, and outlives a closed terminal.
 pub fn detach(c: &mut std::process::Command) {
     std::os::windows::process::CommandExt::creation_flags(c, CREATE_NO_WINDOW);
+}
+
+/// Ends another copy of this app that's running for the same person. Not the
+/// copies it started: its guard lets go of what it held, and they end after it.
+pub fn end_other() {
+    let session = |pid| {
+        let mut s = 0;
+        // SAFETY: room for the answer.
+        (unsafe { ProcessIdToSessionId(pid, &mut s) } != 0).then_some(s)
+    };
+    let mut ours = Vec::new();
+    // SAFETY: a list that's closed again, read with its documented calls.
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        let mut p: PROCESSENTRY32W = std::mem::zeroed();
+        p.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(list, &mut p);
+        while more != 0 {
+            let end = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
+            if String::from_utf16_lossy(&p.szExeFile[..end]).eq_ignore_ascii_case("ControllerEverywhere.exe") {
+                ours.push((p.th32ProcessID, p.th32ParentProcessID));
+            }
+            more = Process32NextW(list, &mut p);
+        }
+        CloseHandle(list);
+    }
+    let me = std::process::id();
+    for (pid, parent) in &ours {
+        if *pid != me && !ours.iter().any(|(p, _)| p == parent) && session(*pid) == session(me) {
+            // SAFETY: a process opened for this alone, and closed again.
+            unsafe {
+                let handle = OpenProcess(PROCESS_TERMINATE, 0, *pid);
+                if !handle.is_null() {
+                    TerminateProcess(handle, 1);
+                    CloseHandle(handle);
+                }
+            }
+        }
+    }
 }
 
 pub struct SingleInstance(HANDLE);

@@ -45,4 +45,4 @@ pub struct Front {
     pub game: bool,
 }
 
-pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, float, front, game_folders, let_front, mouse_down, move_window, near, near_pointer, prepare, release, started, stay_responsive};
+pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, end_other, float, front, game_folders, let_front, mouse_down, move_window, near, near_pointer, prepare, release, started, stay_responsive};
