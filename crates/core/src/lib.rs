@@ -6,12 +6,15 @@
 
 mod dpad;
 mod trigger;
+mod typing;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use dpad::Dpad;
 use trigger::Trigger;
+use typing::Petals;
+pub use typing::{Typing, letter};
 
 pub type PadId = u32;
 
@@ -73,10 +76,15 @@ pub enum Hold {
     Down,
     Left,
     Right,
+    Backspace,
 }
 
 impl Hold {
-    pub const ALL: [Hold; 8] = [Hold::LeftClick, Hold::RightClick, Hold::MiddleClick, Hold::Enter, Hold::Up, Hold::Down, Hold::Left, Hold::Right];
+    pub const ALL: [Hold; 9] = [Hold::LeftClick, Hold::RightClick, Hold::MiddleClick, Hold::Enter, Hold::Up, Hold::Down, Hold::Left, Hold::Right, Hold::Backspace];
+
+    fn repeats(self) -> bool {
+        matches!(self, Hold::Up | Hold::Down | Hold::Left | Hold::Right | Hold::Backspace)
+    }
 }
 
 /// Something done once.
@@ -88,6 +96,7 @@ pub enum Tap {
     Forward,
     /// The Start menu, or Spotlight.
     Launcher,
+    Enter,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,6 +109,8 @@ pub enum Out {
     /// A key still down, sent again as a keyboard would.
     Repeat(Hold),
     Tap(Tap),
+    /// Whatever the keyboard layout.
+    Type(char),
     /// Said on the controller itself, by rumble.
     Paused { pad: Option<PadId>, paused: bool },
 }
@@ -156,7 +167,7 @@ fn does(b: Button) -> Does {
         Button::RightShoulder => Does::Tap(Tap::Forward),
         Button::Back => Does::TapOnRelease(Tap::Escape),
         Button::Start => Does::TapOnRelease(Tap::Launcher),
-        // North will open the keyboard. The left trigger slows the pointer.
+        // North opens the petals. The left trigger slows the pointer.
         _ => Does::Nothing,
     }
 }
@@ -172,6 +183,8 @@ struct Pad {
     down: BTreeSet<Button>,
     /// Back and Start, once they've paused or resumed: letting go does nothing.
     spent: BTreeSet<Button>,
+    /// Was at a petal as they closed: the pointer waits for the stick to rest.
+    resting: bool,
 }
 
 #[derive(Default)]
@@ -179,6 +192,8 @@ pub struct Engine {
     pub settings: Settings,
     pads: BTreeMap<PadId, Pad>,
     paused: bool,
+    /// The controller that's typing. Any others carry on as usual.
+    typing: Option<(PadId, Petals)>,
     /// What's held, and by which buttons. Let go once the last one is.
     held: BTreeMap<Hold, BTreeSet<(PadId, Button)>>,
     repeat: Option<(Hold, Duration)>,
@@ -214,6 +229,21 @@ impl Engine {
         self.held.keys().copied()
     }
 
+    /// What to show of the petals, while they're open.
+    pub fn typing(&self) -> Option<Typing> {
+        let (pad, petals) = self.typing.as_ref()?;
+        Some(petals.show(self.pads.get(pad)?.left))
+    }
+
+    pub fn stop_typing(&mut self) {
+        if let Some((pad, _)) = self.typing.take() {
+            self.release_all();
+            if let Some(p) = self.pads.get_mut(&pad) {
+                p.resting = true;
+            }
+        }
+    }
+
     /// Whether it needs turning often: something is moving, or about to.
     pub fn busy(&self) -> bool {
         let dead = self.settings.dead_zone;
@@ -229,6 +259,7 @@ impl Engine {
     pub fn pause(&mut self, paused: bool, pad: Option<PadId>) {
         if self.paused != paused {
             self.paused = paused;
+            self.stop_typing();
             self.release_all();
             self.out.push(Out::Paused { pad, paused });
         }
@@ -267,7 +298,12 @@ impl Engine {
                     Axis::RightX => p.right.0 = value,
                     Axis::RightY => p.right.1 = value,
                     Axis::LeftTrigger => {
-                        p.slow.input(value);
+                        let turned = p.slow.input(value);
+                        if let (Some(down), Some((by, petals))) = (turned, &mut self.typing)
+                            && *by == pad
+                        {
+                            petals.symbols.input(down, now);
+                        }
                     }
                     Axis::RightTrigger => {
                         if let Some(down) = p.click.input(value) {
@@ -280,6 +316,9 @@ impl Engine {
     }
 
     fn forget(&mut self, pad: PadId) {
+        if self.typing.as_ref().is_some_and(|t| t.0 == pad) {
+            self.stop_typing();
+        }
         if let Some(p) = self.pads.remove(&pad) {
             for b in p.down.into_iter().chain(p.dpad.told()) {
                 self.let_go(pad, b);
@@ -311,18 +350,47 @@ impl Engine {
         if self.paused || spent {
             return;
         }
-        match does(button) {
-            Does::Hold(what) if down => {
-                let by = self.held.entry(what).or_default();
-                let first = by.is_empty();
-                by.insert((pad, button));
-                if first {
-                    self.out.push(Out::Hold { what, down: true });
-                }
-                if matches!(what, Hold::Up | Hold::Down | Hold::Left | Hold::Right) {
-                    self.repeat = Some((what, now + self.settings.repeat_after));
-                }
+        if let Some((by, petals)) = &mut self.typing
+            && *by == pad
+        {
+            let typed = typing::slot(button).filter(|_| down).and_then(|s| petals.press(s));
+            match button {
+                _ if typed.is_some() => self.out.extend(typed.map(Out::Type)),
+                Button::RightTrigger => petals.capitals.input(down, now),
+                Button::South | Button::RightShoulder if down => self.out.push(Out::Type(' ')),
+                Button::West | Button::LeftShoulder if down => self.hold(Hold::Backspace, pad, button, now),
+                Button::North | Button::East if down => self.stop_typing(),
+                Button::Up | Button::Down | Button::Left | Button::Right | Button::Back => self.usual(pad, button, down, now),
+                Button::Start if !down => self.out.push(Out::Tap(Tap::Enter)),
+                _ => {}
             }
+        } else if button == Button::North && down {
+            // Not another's, who is in the middle of a word.
+            if self.typing.is_none() {
+                self.release_all();
+                self.typing = Some((pad, Petals::default()));
+            }
+        } else {
+            self.usual(pad, button, down, now);
+        }
+    }
+
+    fn hold(&mut self, what: Hold, pad: PadId, button: Button, now: Duration) {
+        let by = self.held.entry(what).or_default();
+        let first = by.is_empty();
+        by.insert((pad, button));
+        if first {
+            self.out.push(Out::Hold { what, down: true });
+        }
+        if what.repeats() {
+            self.repeat = Some((what, now + self.settings.repeat_after));
+        }
+    }
+
+    /// What a button does when it isn't typing.
+    fn usual(&mut self, pad: PadId, button: Button, down: bool, now: Duration) {
+        match does(button) {
+            Does::Hold(what) if down => self.hold(what, pad, button, now),
             Does::Tap(t) if down => self.out.push(Out::Tap(t)),
             Does::TapOnRelease(t) if !down => self.out.push(Out::Tap(t)),
             _ => {}
@@ -330,9 +398,10 @@ impl Engine {
     }
 
     fn let_go(&mut self, pad: PadId, button: Button) {
-        let Does::Hold(what) = does(button) else { return };
-        let Some(by) = self.held.get_mut(&what) else { return };
-        if by.remove(&(pad, button)) && by.is_empty() {
+        // By what it holds, since that depends on whether it was typing.
+        let Some((&what, by)) = self.held.iter_mut().find(|(_, by)| by.contains(&(pad, button))) else { return };
+        by.remove(&(pad, button));
+        if by.is_empty() {
             self.held.remove(&what);
             if self.repeat.is_some_and(|r| r.0 == what) {
                 self.repeat = None;
@@ -359,12 +428,21 @@ impl Engine {
             self.repeat = Some((what, now + self.settings.repeat_every));
         }
         let s = &self.settings;
+        for p in self.pads.values_mut() {
+            p.resting &= p.left.0.hypot(p.left.1) > s.dead_zone;
+        }
+        if let Some((pad, petals)) = &mut self.typing
+            && let Some(p) = self.pads.get(pad)
+        {
+            petals.aim(p.left, s.dead_zone, now);
+        }
+        let typing = self.typing.as_ref().map(|t| t.0);
         // With several controllers, the stick pushed furthest is the one meant.
-        let most = |of: fn(&Pad) -> (f32, f32)| {
-            self.pads.values().map(|p| (tilt(of(p), s.dead_zone), p.slow.amount())).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
+        let most = |of: &dyn Fn(PadId, &Pad) -> (f32, f32)| {
+            self.pads.iter().map(|(id, p)| (tilt(of(*id, p), s.dead_zone), p.slow.amount())).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
         };
-        let ((x, y, t), slow) = most(|p| p.left);
-        let ((sx, sy, st), _) = most(|p| p.right);
+        let ((x, y, t), slow) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.left });
+        let ((sx, sy, st), _) = most(&|_, p| p.right);
         if t > 0.0 {
             // Fine near the middle, quick at the edge, quicker if it stays there.
             let since = if t > 0.95 && slow == 0.0 { Some(*self.all_the_way.get_or_insert(now)) } else { None };

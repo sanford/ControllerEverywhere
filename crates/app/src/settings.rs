@@ -44,7 +44,7 @@ impl Opener {
 /// Easy to hit with a stick.
 const BIG: Pixels = px(44.0);
 /// Everything fits without scrolling.
-pub const HEIGHT: f32 = 790.0;
+pub const HEIGHT: f32 = 830.0;
 
 struct Row {
     name: &'static str,
@@ -60,12 +60,13 @@ const ROWS: [Row; 4] = [
     Row { name: "Stick dead zone", hint: "Raise it if the pointer drifts, or your hands shake", range: DEAD_ZONE, get: |c| &mut c.dead_zone },
 ];
 
-const BUTTONS: [(&str, &str); 12] = [
+const BUTTONS: [(&str, &str); 13] = [
     ("Left stick", "Move the pointer"),
     ("Right stick", "Scroll"),
     ("A or right trigger", "Click, or hold to drag"),
     ("B", "Right-click"),
     ("X", "Enter"),
+    ("Y", "Type"),
     ("Left trigger", "Slow the pointer"),
     ("D-pad", "Arrow keys"),
     ("LB and RB", "Back and forward"),

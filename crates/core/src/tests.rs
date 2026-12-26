@@ -272,3 +272,131 @@ fn nothing_is_ever_left_held() {
         assert_eq!(run(seed), run(seed), "a replay came out differently");
     }
 }
+
+fn stick(e: &mut Engine, x: f32, y: f32, at: u64) {
+    axis(e, Axis::LeftX, x, at);
+    axis(e, Axis::LeftY, y, at);
+    e.tick(ms(at));
+}
+
+fn typed(e: &mut Engine) -> String {
+    e.take().into_iter().filter_map(|o| if let Out::Type(c) = o { Some(c) } else { None }).collect()
+}
+
+fn push(e: &mut Engine, button: Button, at: u64) {
+    press(e, button, true, at);
+    press(e, button, false, at + 5);
+}
+
+#[test]
+fn every_letter_and_symbol_can_be_typed_with_petals() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    let (mut all, mut at) = (String::new(), 10);
+    for (lt, rt) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+        axis(&mut e, Axis::LeftTrigger, lt, at);
+        axis(&mut e, Axis::RightTrigger, rt, at);
+        for petal in 0..8 {
+            let a = petal as f32 * std::f32::consts::TAU / 8.0;
+            stick(&mut e, a.sin(), -a.cos(), at + 1);
+            for b in [Button::West, Button::North, Button::East, Button::South] {
+                at += 10;
+                push(&mut e, b, at);
+            }
+        }
+    }
+    push(&mut e, Button::RightShoulder, at + 10);
+    all.push_str(&typed(&mut e));
+    assert!(all.starts_with("abcdefghijklmnopqrstuvwxyz,.?!'-ABCD"), "{all}");
+    for c in ' '..='~' {
+        assert!(all.contains(c), "{c:?} can't be typed");
+    }
+    assert!(e.typing().is_some(), "still open");
+}
+
+#[test]
+fn petals_stop_the_pointer_and_closing_them_doesnt_throw_it() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    stick(&mut e, 1.0, 0.0, 10);
+    // At a petal, the button that closes them types instead.
+    push(&mut e, Button::North, 20);
+    assert_eq!(e.take(), [Out::Type('j')]);
+    e.stop_typing();
+    e.tick(ms(40));
+    assert_eq!(e.take(), [], "the stick is still out");
+    stick(&mut e, 0.0, 0.0, 50);
+    stick(&mut e, 1.0, 0.0, 60);
+    assert!(matches!(e.take()[..], [Out::Move { .. }]));
+}
+
+#[test]
+fn a_thumb_that_lets_go_just_before_pressing_still_types() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    stick(&mut e, 0.0, -1.0, 10);
+    stick(&mut e, 0.0, 0.0, 20);
+    push(&mut e, Button::East, 90);
+    assert_eq!(typed(&mut e), "c");
+    // Well after, it closes them.
+    e.tick(ms(400));
+    push(&mut e, Button::East, 410);
+    assert!(e.typing().is_none());
+    assert_eq!(e.take(), []);
+}
+
+#[test]
+fn capitals_by_a_tap_a_lock_or_a_hold() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    stick(&mut e, 0.0, -1.0, 10);
+    let mut at = 100;
+    let mut run = |e: &mut Engine, what: &str| {
+        for w in what.chars() {
+            at += 20;
+            match w {
+                '(' => axis(e, Axis::RightTrigger, 1.0, at),
+                ')' => axis(e, Axis::RightTrigger, 0.0, at),
+                '_' => at += 1000,
+                _ => push(e, Button::West, at),
+            }
+        }
+        typed(e)
+    };
+    assert_eq!(run(&mut e, "()aa"), "Aa", "a tap is for one letter");
+    assert_eq!(run(&mut e, "()()aa()a"), "AAa", "two lock it, and a third unlocks");
+    assert_eq!(run(&mut e, "(aa)a"), "AAa", "held");
+    assert_eq!(run(&mut e, "(_)a"), "a", "held for nothing");
+}
+
+#[test]
+fn backspace_repeats_and_is_let_go_of_however_typing_ends() {
+    for how in 0..4 {
+        let mut e = with_pad();
+        push(&mut e, Button::North, 0);
+        press(&mut e, Button::LeftShoulder, true, 10);
+        e.tick(ms(500));
+        assert_eq!(e.take(), [Out::Hold { what: Hold::Backspace, down: true }, Out::Repeat(Hold::Backspace)]);
+        match how {
+            0 => press(&mut e, Button::LeftShoulder, false, 510),
+            1 => e.stop_typing(),
+            2 => e.pause(true, None),
+            _ => e.input(Input::Disconnected { pad: 1 }, ms(510)),
+        }
+        assert_eq!(e.take()[0], Out::Hold { what: Hold::Backspace, down: false }, "{how}");
+        assert_eq!(e.held().count(), 0);
+        assert_eq!(e.typing().is_some(), how == 0);
+    }
+}
+
+#[test]
+fn a_drag_ends_as_the_petals_open_and_menu_is_enter() {
+    let mut e = with_pad();
+    axis(&mut e, Axis::RightTrigger, 1.0, 0);
+    push(&mut e, Button::North, 10);
+    assert_eq!(e.take(), [Out::Hold { what: L, down: true }, Out::Hold { what: L, down: false }]);
+    axis(&mut e, Axis::RightTrigger, 0.0, 20);
+    push(&mut e, Button::Start, 30);
+    push(&mut e, Button::South, 40);
+    assert_eq!(e.take(), [Out::Tap(Tap::Enter), Out::Type(' ')]);
+}

@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> *mut c_void;
     fn CGEventCreateScrollWheelEvent2(source: *const c_void, units: u32, count: u32, w1: i32, w2: i32, w3: i32) -> *mut c_void;
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+    fn CGEventKeyboardSetUnicodeString(event: *mut c_void, length: std::ffi::c_ulong, string: *const u16);
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
     fn CGEventPost(tap: u32, event: *const c_void);
     fn CGGetDisplaysWithPoint(at: Point, max: u32, displays: *mut u32, count: *mut u32) -> i32;
@@ -72,6 +73,7 @@ fn mouse_button(h: Hold) -> Option<(u32, u32, u32, u32)> {
 fn key(h: Hold) -> u16 {
     match h {
         Hold::Enter => 36,
+        Hold::Backspace => 51,
         Hold::Left => 123,
         Hold::Right => 124,
         Hold::Down => 125,
@@ -223,9 +225,32 @@ impl Output {
         }
     }
 
+    /// By what it is, so any keyboard layout will do.
+    pub fn type_char(&mut self, c: char) {
+        if c == ' ' {
+            // The real key, which also presses buttons and plays videos.
+            for down in [true, false] {
+                keyboard(49, down, false, Some(0));
+            }
+            return;
+        }
+        let mut units = [0; 2];
+        let units = c.encode_utf16(&mut units);
+        for down in [true, false] {
+            post(
+                |s| unsafe { CGEventCreateKeyboardEvent(s, 0, down) },
+                |e| unsafe {
+                    CGEventSetFlags(e, 0);
+                    CGEventKeyboardSetUnicodeString(e, units.len() as _, units.as_ptr());
+                },
+            );
+        }
+    }
+
     pub fn tap(&mut self, what: Tap) {
         let (code, command) = match what {
             Tap::Escape => (53, false),
+            Tap::Enter => (36, false),
             Tap::Back => (33, true),
             Tap::Forward => (30, true),
             Tap::Launcher => (49, true),
@@ -239,6 +264,31 @@ impl Output {
         if command {
             keyboard(COMMAND_KEY, false, false, Some(0));
         }
+    }
+}
+
+pub fn near_pointer() -> Option<crate::Near> {
+    let (at, mut id, mut n) = (pointer(), 0, 0);
+    // SAFETY: plain queries, with room for the one display asked for.
+    let b = unsafe {
+        if CGGetDisplaysWithPoint(at, 1, &mut id, &mut n) != 0 || n == 0 {
+            return None;
+        }
+        CGDisplayBounds(id)
+    };
+    let (w, h) = (b.size.x as f32, b.size.y as f32);
+    // Below the menu bar.
+    Some(crate::Near { screen: id as u64, pointer: ((at.x - b.origin.x) as f32, (at.y - b.origin.y) as f32), room: (0.0, 38.0, w, h), height: h })
+}
+
+/// Lets clicks through a window. `view` is its live NSView, on the main thread.
+pub fn float(view: *mut c_void) {
+    // SAFETY: the messages match the methods' types, and a nil window ignores them.
+    unsafe {
+        let get: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+        let set: extern "C" fn(*mut c_void, *mut c_void, bool) = std::mem::transmute(objc_msgSend as *const ());
+        let window = get(view, sel_registerName(c"window".as_ptr()));
+        set(window, sel_registerName(c"setIgnoresMouseEvents:".as_ptr()), true);
     }
 }
 

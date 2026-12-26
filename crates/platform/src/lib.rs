@@ -12,4 +12,15 @@ use windows as os;
 mod login;
 pub use login::{start_at_login, starts_at_login};
 
-pub use os::{Output, Quiet, SingleInstance, allowed, ask_permission, detach, let_front, prepare, release, started, stay_responsive};
+/// Where the pointer is on its own screen, and the part of that screen there is
+/// to draw on, all in GPUI's points.
+#[derive(Clone, Copy, Debug)]
+pub struct Near {
+    pub screen: u64,
+    pub pointer: (f32, f32),
+    /// Left, top, right, bottom.
+    pub room: (f32, f32, f32, f32),
+    pub height: f32,
+}
+
+pub use os::{Output, Quiet, SingleInstance, allowed, ask_permission, detach, float, let_front, near_pointer, prepare, release, started, stay_responsive};

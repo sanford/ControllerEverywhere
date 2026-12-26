@@ -7,7 +7,8 @@ use ce_core::{Hold, Tap};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW};
-use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -43,6 +44,7 @@ fn hold_input(what: Hold, down: bool) -> INPUT {
         Hold::LeftClick | Hold::RightClick => click(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
         Hold::MiddleClick => click(MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
         Hold::Enter => keyboard(VK_RETURN, down),
+        Hold::Backspace => keyboard(VK_BACK, down),
         Hold::Up => keyboard(VK_UP, down),
         Hold::Down => keyboard(VK_DOWN, down),
         Hold::Left => keyboard(VK_LEFT, down),
@@ -135,14 +137,62 @@ impl Output {
         }
     }
 
+    /// By what it is, so any keyboard layout will do.
+    pub fn type_char(&mut self, c: char) {
+        if c == ' ' {
+            // The real key, which also presses buttons and plays videos.
+            send(&[keyboard(VK_SPACE, true), keyboard(VK_SPACE, false)]);
+            return;
+        }
+        let key = |unit, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: KEYEVENTF_UNICODE | up, time: 0, dwExtraInfo: OURS } } };
+        let mut units = [0; 2];
+        let all: Vec<_> = c.encode_utf16(&mut units).iter().flat_map(|u| [key(*u, 0), key(*u, KEYEVENTF_KEYUP)]).collect();
+        send(&all);
+    }
+
     pub fn tap(&mut self, what: Tap) {
         let vk = match what {
             Tap::Escape => VK_ESCAPE,
+            Tap::Enter => VK_RETURN,
             Tap::Back => VK_BROWSER_BACK,
             Tap::Forward => VK_BROWSER_FORWARD,
             Tap::Launcher => VK_LWIN,
         };
         send(&[keyboard(vk, true), keyboard(vk, false)]);
+    }
+}
+
+pub fn near_pointer() -> Option<crate::Near> {
+    // SAFETY: plain queries into structs of the right size.
+    unsafe {
+        let mut p = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut p) == 0 {
+            return None;
+        }
+        let screen = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
+        let (mut dpi, mut same) = (96, 96);
+        if GetMonitorInfoW(screen, &mut info) == 0 || GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) != 0 {
+            return None;
+        }
+        let v = |n: i32| n as f32 * 96.0 / dpi as f32;
+        let (w, m) = (info.rcWork, info.rcMonitor);
+        Some(crate::Near { screen: screen as u64, pointer: (v(p.x), v(p.y)), room: (v(w.left), v(w.top), v(w.right), v(w.bottom)), height: v(m.bottom - m.top) })
+    }
+}
+
+/// Lets clicks through a window and keeps it from ever taking focus. `hwnd` is
+/// a live window of this thread's.
+pub fn float(hwnd: *mut core::ffi::c_void) {
+    // SAFETY: as above.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE) as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        // GPUI leaves a title bar style on, which draws a thin line along the top.
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(WS_CAPTION as isize) | WS_POPUP as isize;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 }
 

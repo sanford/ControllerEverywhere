@@ -8,6 +8,7 @@ use ce_input::Controllers;
 use ce_platform::{Output, Quiet};
 
 use crate::guard::Guard;
+use crate::petals::Petals;
 use crate::store::{self, Watch};
 
 /// What the menu bar icon shows.
@@ -32,6 +33,7 @@ const NO_PAD: Duration = Duration::from_millis(50);
 pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     let mut guard = Guard::start(dry);
     let quiet = Quiet::start();
+    let mut petals = Petals::default();
     let mut pads = match Controllers::new() {
         Ok(c) => c,
         Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
@@ -69,6 +71,13 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
             engine.input(i, now);
         });
         engine.tick(now);
+        if engine.pads().next().is_some() {
+            petals.ready();
+        }
+        if !petals.show(engine.typing()) {
+            // Nobody can type with petals they can't see.
+            engine.stop_typing();
+        }
         // Told of a press before it's sent, and of a release after, so dying
         // at any point in between still gets it let go.
         guard.say(engine.held().chain(held.iter().copied()));
@@ -106,7 +115,8 @@ fn act(engine: &mut Engine, output: &mut Output, pads: &Controllers, allowed: bo
             }
         }
         if dry {
-            println!("{out:?}");
+            // What's typed is nobody else's business.
+            println!("{}", if matches!(out, Out::Type(_)) { "Type".into() } else { format!("{out:?}") });
         }
         if !allowed || dry {
             continue;
@@ -117,6 +127,7 @@ fn act(engine: &mut Engine, output: &mut Output, pads: &Controllers, allowed: bo
             Out::Hold { what, down } => output.hold(what, down),
             Out::Repeat(what) => output.repeat(what),
             Out::Tap(what) => output.tap(what),
+            Out::Type(c) => output.type_char(c),
             Out::Paused { .. } => {}
         }
     }
