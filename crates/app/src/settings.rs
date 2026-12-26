@@ -214,7 +214,7 @@ impl Render for SettingsWindow {
         };
         let suggest = switch("suggest", "Suggest words as you type", self.chosen.suggest, Self::suggest, cx);
         let at_login = self.at_login.map(|on| switch("at-login", "Start when you sign in", on, Self::start_at_login, cx));
-        let switches = div().mt_5().flex().flex_col().gap_1().child(suggest).children(at_login);
+        let switches = div().mt(px(-6.0)).flex().flex_col().gap_1().children(at_login).child(suggest);
         div()
             .id("settings")
             .track_focus(&self.focus)
@@ -238,9 +238,9 @@ impl Render for SettingsWindow {
                     .gap(px(48.0))
                     .p(px(32.0))
                     .child(
-                        div().flex_1().min_w_0().flex().flex_col().gap_5().child(heading("Speed and feel")).children(rows).child(div().flex().justify_end().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
+                        div().flex_1().min_w_0().flex().flex_col().gap_5().child(switches).child(heading("Speed and feel")).children(rows).child(div().flex().justify_end().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
                     )
-                    .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons).child(switches)),
+                    .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons)),
             )
     }
 }
