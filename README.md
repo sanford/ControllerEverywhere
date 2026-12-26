@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-<p align="center">Use your whole computer with a game controller.<br>Made for the couch, and for anyone who finds a mouse painful or challenging to use.<br><a href="https://www.controllereverywhere.com">www.controllereverywhere.com</a></p>
+<p align="center">Use your whole computer with a game controller.<br>Made for the couch, and for anyone who finds a mouse challenging to use.<br><a href="https://www.controllereverywhere.com">www.controllereverywhere.com</a></p>
 
 Pick up a controller and the left stick moves the pointer, A clicks, and the right stick scrolls, in every app. Press the left stick and you can type, too. It's free and open source, for macOS and Windows.
 
