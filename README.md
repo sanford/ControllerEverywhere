@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-<p align="center">Use your whole computer with a game controller.<br>From the couch, or because it's easier on your hands.</p>
+<p align="center">Use your whole computer with a game controller.<br>From the couch, or because it's easier on your hands.<br><a href="https://www.controllereverywhere.com">www.controllereverywhere.com</a></p>
 
 Pick up a controller and the left stick moves the pointer, A clicks, and the right stick scrolls, in every app. It's for people whose computer is plugged into a TV, and for people who find a mouse and keyboard hard or painful to use. It's free and open source, for macOS and Windows.
 
@@ -41,6 +41,22 @@ Settings opens the first time you start it. Turn on **Start when you sign in** t
 - **Gets out of the way.** Press View and Menu together to pause it, and again to resume. The controller buzzes to tell you.
 - **Never leaves a button stuck.** If the app crashes with something held down, a small second process lets go of it.
 - **Stays quiet.** It lives in the menu bar or tray, and settings use nothing while they're closed.
+
+## For people with disabilities
+
+If a mouse hurts, or your hands won't do what it asks, a controller may suit you better. It may help with repetitive strain, arthritis, a tremor, or limited strength or reach. You can hold it in your lap, in bed or in a wheelchair, with no desk and no reaching.
+
+- **Ignore movements you didn't mean.** Raise the stick dead zone until small ones don't count.
+- **Slow everything down.** The pointer, scrolling and slow speeds each have their own setting.
+- **Learn it once.** It works the same way in every app.
+
+Before you count on it:
+
+- **It can't type yet.** Use it alongside dictation or an on-screen keyboard.
+- **Buttons can't be changed yet,** so you need to reach both sticks and most of the buttons. One-handed use isn't there yet.
+- **It hasn't been tried with adaptive controllers,** such as the Xbox Adaptive Controller.
+
+If something stops you from using it, please [open an issue](https://github.com/sanford/ControllerEverywhere/issues). It helps us decide what to build next.
 
 ## Controls
 
