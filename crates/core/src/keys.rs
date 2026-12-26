@@ -81,6 +81,8 @@ pub struct Typing {
     pub more: bool,
     /// Capitals stay on.
     pub locked: bool,
+    /// Ready to be moved, while View is held.
+    pub moving: bool,
     /// How many letters so far.
     pub typed: u32,
     /// In a password box, or not known yet.
@@ -136,6 +138,9 @@ pub(crate) struct Keys {
     stick: Option<(Way, Duration)>,
     dpad: Option<(Way, Duration)>,
     pub shift: Shift,
+    /// Since when View has been held.
+    held: Option<Duration>,
+    moving: bool,
     /// A sentence is starting.
     auto: bool,
     typed: u32,
@@ -161,6 +166,8 @@ impl Default for Keys {
             stick: None,
             dpad: None,
             shift: Shift::default(),
+            held: None,
+            moving: false,
             auto: false,
             typed: 0,
             text: String::new(),
@@ -220,6 +227,12 @@ impl Keys {
             self.go(way);
             self.dpad = Some((way, now + again(way, 0.8)));
         }
+    }
+
+    /// Whether View is held. A tap is Escape, and shows nothing.
+    pub fn holding(&mut self, down: bool, now: Duration) {
+        self.held = down.then(|| self.held.unwrap_or(now));
+        self.moving = self.held.is_some_and(|since| now.saturating_sub(since) >= Duration::from_millis(150));
     }
 
     pub fn dpad(&mut self, way: Way, down: bool, now: Duration) {
@@ -412,6 +425,7 @@ impl Keys {
             capitals: self.capitals(),
             more: self.more(),
             locked: self.shift.latch == Latch::Locked,
+            moving: self.moving,
             typed: self.typed,
             private: self.private,
             off: self.private && self.checked,

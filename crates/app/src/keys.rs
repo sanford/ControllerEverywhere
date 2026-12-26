@@ -31,10 +31,24 @@ impl Line {
     }
 }
 
+/// One of nine places on the screen: across, then down, from 0 to 2.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot(u8, u8);
+
+/// What to show, on whichever screen this is on, as `ce_platform::near` takes it.
+#[derive(Clone, Debug, PartialEq)]
+struct Show {
+    typing: Typing,
+    spot: Spot,
+    screen: (i32, i32),
+}
+
 /// What the other copy says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Said {
     Click(Click),
+    /// A mouse moved it.
+    Spot(Spot),
     /// The screen it opened on, then its left, top, right and bottom there.
     At(u64, (f32, f32, f32, f32)),
 }
@@ -47,6 +61,7 @@ fn say(what: Said) {
 fn said_line(what: Said) -> String {
     let click = match what {
         Said::At(screen, (l, t, r, b)) => return format!("at {screen} {l} {t} {r} {b}"),
+        Said::Spot(Spot(x, y)) => return format!("spot {x} {y}"),
         Said::Click(c) => c,
     };
     match click {
@@ -71,6 +86,7 @@ fn from_said(line: &str) -> Option<Said> {
     let f = |i: usize| words.get(i)?.parse::<f32>().ok();
     Some(Said::Click(match words[0] {
         "at" => return Some(Said::At(words.get(1)?.parse().ok()?, (f(2)?, f(3)?, f(4)?, f(5)?))),
+        "spot" => return Some(Said::Spot(Spot(n(1).filter(|n| *n < 3)? as u8, n(2).filter(|n| *n < 3)? as u8))),
         "key" => Click::Key(row(1)?, n(2)?),
         "word" => Click::Word(n(1)?),
         "press" => Click::Press,
@@ -93,7 +109,9 @@ pub struct Keyboard {
     said: Option<Receiver<Said>>,
     at: Option<(u64, (f32, f32, f32, f32))>,
     tried: Option<Instant>,
-    shown: Option<Typing>,
+    shown: Option<Show>,
+    /// Where it was moved to, which is where it opens from then on.
+    moved: Option<Spot>,
 }
 
 impl Keyboard {
@@ -145,6 +163,7 @@ impl Keyboard {
             match s {
                 Said::At(screen, place) => *at = Some((screen, place)),
                 Said::Click(c) => clicks.push(c),
+                Said::Spot(spot) => self.moved = Some(spot),
             }
         }
         // Any from before it opened are about the last time.
@@ -153,12 +172,26 @@ impl Keyboard {
 
     /// Whether the pointer is on it.
     pub fn under(&self, near: &ce_platform::Near) -> bool {
-        let (x, y) = near.pointer;
+        let (x, y) = near.at;
         self.shown.is_some() && self.at.is_some_and(|(screen, (l, t, r, b))| screen == near.screen && x >= l && x < r && y >= t && y < b)
     }
 
-    /// Whether it can be seen, if it's wanted.
-    pub fn show(&mut self, typing: Option<Typing>) -> bool {
+    pub fn open(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// Moves it a step, and it stays there.
+    pub fn shove(&mut self, (x, y): (i8, i8)) {
+        if let Some(show) = &self.shown {
+            let step = |at: u8, by: i8| at.saturating_add_signed(by).min(2);
+            let Spot(column, row) = self.moved.unwrap_or(show.spot);
+            self.moved = Some(Spot(step(column, x), step(row, y)));
+        }
+    }
+
+    /// Whether it can be seen, if it's wanted. `on` is what it shouldn't cover
+    /// as it opens.
+    pub fn show(&mut self, typing: Option<Typing>, on: impl FnOnce() -> Option<ce_platform::Near>) -> bool {
         if let Some((child, _)) = &mut self.child
             && !matches!(child.try_wait(), Ok(None))
         {
@@ -168,14 +201,22 @@ impl Keyboard {
             self.shown = None;
             return typing.is_none();
         };
-        if self.shown == typing {
+        let show = match (typing, &self.shown) {
+            (None, _) => None,
+            (Some(typing), Some(was)) => Some(Show { typing, spot: self.moved.unwrap_or(was.spot), screen: was.screen }),
+            (Some(typing), None) => {
+                let Some(on) = on() else { return false };
+                Some(Show { typing, spot: self.moved.unwrap_or(clear_of(&on)), screen: on.global })
+            }
+        };
+        if self.shown == show {
             return true;
         }
-        if typing.is_none() {
+        if show.is_none() {
             self.at = None;
         }
-        let say = typing.as_ref().map_or("-".into(), to_line);
-        self.shown = typing;
+        let say = show.as_ref().map_or("-".into(), show_line);
+        self.shown = show;
         line.set(|n| n.0 = Some(say))
     }
 }
@@ -188,10 +229,21 @@ impl Drop for Keyboard {
     }
 }
 
+fn show_line(s: &Show) -> String {
+    format!("{} {} {} {}\t{}", s.spot.0, s.spot.1, s.screen.0, s.screen.1, to_line(&s.typing))
+}
+
+fn from_show(line: &str) -> Option<Show> {
+    let (place, typing) = line.split_once('\t')?;
+    let n: Vec<i32> = place.split(' ').map(|w| w.parse().ok()).collect::<Option<_>>()?;
+    let &[column, row, x, y] = &n[..] else { return None };
+    Some(Show { typing: from_line(typing)?, spot: Spot(column.clamp(0, 2) as u8, row.clamp(0, 2) as u8), screen: (x, y) })
+}
+
 /// Words have no tabs in them.
 fn to_line(t: &Typing) -> String {
     let b = |b: bool| b as usize;
-    let mut line = format!("{} {} {} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), b(t.off), b(t.done), t.chosen.unwrap_or(WORDS + 1), t.word);
+    let mut line = format!("{} {} {} {} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.moving), b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), b(t.off), b(t.done), t.chosen.unwrap_or(WORDS + 1), t.word);
     for w in &t.words {
         line += "\t";
         line += w;
@@ -202,10 +254,10 @@ fn to_line(t: &Typing) -> String {
 fn from_line(line: &str) -> Option<Typing> {
     let mut parts = line.split('\t');
     let n: Vec<usize> = parts.next()?.split(' ').map(|w| w.parse().ok()).collect::<Option<_>>()?;
-    let &[row, column, capitals, more, locked, typed, private, off, done, chosen] = &n[..] else { return None };
+    let &[row, column, moving, capitals, more, locked, typed, private, off, done, chosen] = &n[..] else { return None };
     let (word, words) = (parts.next()?.into(), parts.map(String::from).collect::<Vec<_>>());
     let chosen = Some(chosen).filter(|c| *c <= words.len());
-    Some(Typing { row, column, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, off: off != 0, done: done != 0, word, words, chosen })
+    Some(Typing { row, column, moving: moving != 0, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, off: off != 0, done: done != 0, word, words, chosen })
 }
 
 /// On a screen 1080 high.
@@ -225,9 +277,34 @@ const CORAL: u32 = 0xFF6B4A;
 const GRAY: u32 = 0x3a3f49;
 const WHITE: u32 = 0xffffff;
 
+/// Its window, and where that is.
+#[derive(Clone, Copy)]
+struct Home {
+    window: *mut std::ffi::c_void,
+    near: ce_platform::Near,
+    spot: Spot,
+    scale: f32,
+}
+
+impl Home {
+    fn size(&self) -> (f32, f32) {
+        (WIDTH * self.scale, HEIGHT * self.scale)
+    }
+
+    /// Puts it there, and tells the app. Not from inside anything of GPUI's,
+    /// which hears of it at once.
+    fn go(&self) {
+        let (w, h) = self.size();
+        let (x, y) = place(&self.near, self.spot, w, h);
+        ce_platform::move_window(self.window, &self.near, (x, y, w, h));
+        say(Said::At(self.near.screen, (x, y, x + w, y + h)));
+    }
+}
+
 pub struct Board {
     pub typing: Typing,
     pub scale: f32,
+    home: Option<Home>,
     /// Where the light is, easing to the letter.
     light: (f32, f32),
     /// How lit each row is, easing.
@@ -239,7 +316,7 @@ pub struct Board {
 
 impl Board {
     pub fn new(typing: Typing, scale: f32) -> Self {
-        let mut me = Self { light: (0.0, 0.0), rows: [0.0; ROWS], typing, scale, flash: 0.0, last: Instant::now() };
+        let mut me = Self { light: (0.0, 0.0), rows: [0.0; ROWS], typing, scale, home: None, flash: 0.0, last: Instant::now() };
         me.ease(true);
         me
     }
@@ -249,6 +326,52 @@ impl Board {
             self.flash = 1.0;
         }
         self.typing = typing;
+    }
+
+    /// Moves it, once GPUI isn't busy.
+    fn go_to(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        let Some(home) = &mut self.home else { return };
+        home.spot = spot;
+        let home = *home;
+        cx.spawn(async move |_, _| home.go()).detach();
+        cx.notify();
+    }
+
+    /// Follows the mouse until its button comes up, then goes to the nearest spot.
+    fn drag(&mut self, cx: &mut Context<Self>) {
+        let (Some(mut home), Some(from)) = (self.home, ce_platform::near_pointer()) else { return };
+        let (w, h) = home.size();
+        let (x, y) = place(&home.near, home.spot, w, h);
+        let grip = (from.at.0 - x, from.at.1 - y);
+        cx.spawn(async move |board, cx| {
+            let mut moved = false;
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(8)).await;
+                let Some(now) = ce_platform::near_pointer() else { break };
+                let down = ce_platform::mouse_down();
+                moved |= (now.global.0 - from.global.0).abs().max((now.global.1 - from.global.1).abs()) > 6;
+                if moved {
+                    let at = (now.at.0 - grip.0, now.at.1 - grip.1);
+                    if down {
+                        ce_platform::move_window(home.window, &now, (at.0, at.1, w, h));
+                        // Or the app would take this for a click elsewhere.
+                        say(Said::At(now.screen, (at.0, at.1, at.0 + w, at.1 + h)));
+                    } else {
+                        (home.near, home.spot) = (now, nearest(&now, at, w, h));
+                        home.go();
+                        say(Said::Spot(home.spot));
+                        let _ = board.update(cx, |b, cx| {
+                            b.home = Some(home);
+                            cx.notify();
+                        });
+                    }
+                }
+                if !down {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Moves the animation on. False once it has settled.
@@ -268,6 +391,14 @@ impl Board {
             moving |= ease(r, if self.typing.chosen.is_none() && i == self.typing.row { 1.0 } else { 0.0 }, false);
         }
         moving || self.flash > 0.0
+    }
+}
+
+/// What a mouse button going down on something does. The rest is for dragging.
+fn clicks(what: Click) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
+    move |_, _, cx| {
+        cx.stop_propagation();
+        say(Said::Click(what));
     }
 }
 
@@ -303,7 +434,7 @@ fn shoulder(s: f32, name: &'static str, does: Click) -> impl IntoElement {
         .child(name)
         .id(name)
         .hover(|d| d.bg(rgb(GRAY)).text_color(rgb(WHITE)))
-        .on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(does)))
+        .on_mouse_down(MouseButton::Left, clicks(does))
 }
 
 impl Render for Board {
@@ -311,9 +442,10 @@ impl Render for Board {
         if self.ease(cx.reduce_motion()) {
             window.request_animation_frame();
         }
+        let spot = self.home.map_or(Spot(1, 0), |h| h.spot);
         let (t, s, light, flash) = (&self.typing, self.scale, self.light, self.flash);
         let faint = |a: f32| rgb(WHITE).alpha(a);
-        let mut root = div().group("keyboard").relative().size_full().rounded(px(26.0 * s)).bg(rgb(GLASS).alpha(0.97)).border_1().border_color(faint(0.22)).text_color(rgb(WHITE));
+        let mut root = div().group("keyboard").relative().size_full().rounded(px(26.0 * s)).bg(rgb(GLASS).alpha(0.97)).border_2().border_color(if t.moving { rgb(CORAL) } else { faint(0.2) }).text_color(rgb(WHITE)).on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.drag(cx)));
         if t.chosen.is_none() {
             let (w, h) = ((ACROSS - 8.0 + 6.0 * flash) * s, (DOWN - 4.0 + 6.0 * flash) * s);
             let (x, y) = ((SIDE + ACROSS * (light.0 + 0.5)) * s, (TOP + DOWN * (light.1 + 0.5)) * s);
@@ -328,7 +460,7 @@ impl Render for Board {
                         .id(row * COLUMNS + column)
                         .rounded(px(14.0 * s))
                         .hover(|d| d.bg(faint(0.14)).text_color(rgb(if on { GLASS } else { WHITE })))
-                        .on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(Click::Key(row, column))))
+                        .on_mouse_down(MouseButton::Left, clicks(Click::Key(row, column)))
                         .absolute()
                         .left(px((SIDE + ACROSS * column as f32) * s))
                         .top(px((TOP + DOWN * row as f32) * s))
@@ -352,7 +484,7 @@ impl Render for Board {
         // The word as it's typed, then what could come of it.
         let chip = |n: usize| {
             let on = t.chosen == Some(n);
-            div().id(("word", n)).when(!on, |d| d.hover(|d| d.bg(faint(0.14)))).on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(Click::Word(n)))).h(px(44.0 * s)).px(px(16.0 * s)).flex().items_center().rounded(px(14.0 * s)).whitespace_nowrap().when(on, |d| d.bg(rgb(CORAL)).text_color(rgb(GLASS)))
+            div().id(("word", n)).when(!on, |d| d.hover(|d| d.bg(faint(0.14)))).on_mouse_down(MouseButton::Left, clicks(Click::Word(n))).h(px(44.0 * s)).px(px(16.0 * s)).flex().items_center().rounded(px(14.0 * s)).whitespace_nowrap().when(on, |d| d.bg(rgb(CORAL)).text_color(rgb(GLASS)))
         };
         let mut words = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(px(6.0 * s)).text_size(px(24.0 * s)).font_weight(FontWeight::SEMIBOLD);
         if t.off {
@@ -386,6 +518,7 @@ impl Render for Board {
             .active(|d| d.bg(faint(0.26)))
             .child("×")
             // As the button comes up, or that would land on whatever is behind.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, _| say(Said::Click(Click::Close)));
         root = root.child(close).child(
             div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB", Click::Along(false))).child(words).child(shoulder(s, "RB", Click::Along(true))),
@@ -393,7 +526,12 @@ impl Render for Board {
         let hint = |name, color, does: &'static str| {
             div().id(does).h(px(36.0 * s)).px(px(10.0 * s)).rounded(px(12.0 * s)).hover(|d| d.bg(faint(0.14)).text_color(rgb(WHITE))).flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does)
         };
-        let press = |d: Stateful<Div>, click| d.on_mouse_down(MouseButton::Left, move |_, _, _| say(Said::Click(click)));
+        let press = |d: Stateful<Div>, click| d.on_mouse_down(MouseButton::Left, clicks(click));
+        if t.moving {
+            // Which ways there's room to go.
+            let ways = [("←", spot.0 > 0), ("↑", spot.1 > 0), ("↓", spot.1 < 2), ("→", spot.0 < 2)].map(|(way, can)| div().text_size(px(22.0 * s)).text_color(if can { rgb(CORAL) } else { faint(0.2) }).child(way));
+            return root.child(div().absolute().bottom(px(8.0 * s)).w_full().h(px(36.0 * s)).flex().items_center().justify_center().gap(px(14.0 * s)).text_size(px(17.0 * s)).child("Push the right stick to move the keyboard").children(ways));
+        }
         let capitals = if t.locked { "Capitals locked" } else { "Capitals" };
         root.child(
             div().absolute().bottom(px(8.0 * s)).w_full().flex().justify_center().gap(px(4.0 * s)).text_size(px(17.0 * s)).text_color(faint(0.85)).children([
@@ -401,9 +539,16 @@ impl Render for Board {
                 // Held, it goes on deleting: the app sees the mouse button come up.
                 press(hint("X", (0x2f7de1, WHITE), "Delete"), Click::Delete(true)),
                 press(hint("Y", (0xf6b91a, GLASS), "Space"), Click::Space),
-                hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }).on_click(|_, _, _| say(Said::Click(Click::Back))),
-                press(hint("Press left stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals), Click::Capitals),
+                hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Back))),
+                press(hint("Press right stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals), Click::Capitals),
                 press(hint("Menu", (GRAY, WHITE), "Enter"), Click::Enter),
+                // A mouse can drag it too, but this is one click.
+                hint("Hold View", (GRAY, WHITE), "Move").on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                    cx.stop_propagation();
+                    let to = Spot(spot.0, if spot.1 == 0 { 2 } else { 0 });
+                    me.go_to(to, cx);
+                    say(Said::Spot(to));
+                })),
             ]),
         )
     }
@@ -420,18 +565,31 @@ fn scale(near: &ce_platform::Near) -> f32 {
     (near.height / 1080.0).clamp(0.7, 2.0).min((near.room.2 - near.room.0 - 2.0 * GAP) / WIDTH)
 }
 
-/// Along the bottom, or the top while the pointer is down there.
-fn place(near: &ce_platform::Near, w: f32, h: f32) -> (f32, f32) {
-    let (left, top, right, bottom) = near.room;
-    let low = bottom - GAP - h;
-    ((left + right - w) / 2.0, if near.pointer.1 > low - 60.0 { top + GAP } else { low })
+/// At the top, or the bottom if that would cover this.
+fn clear_of(on: &ce_platform::Near) -> Spot {
+    let covered = on.room.1 + GAP + HEIGHT * scale(on);
+    Spot(1, if on.at.1 < covered + 24.0 { 2 } else { 0 })
 }
 
-fn open(typing: Typing, cx: &mut App) -> Option<impl Future<Output = Result<WindowHandle<Board>>> + use<>> {
-    let near = ce_platform::near_pointer()?;
+fn place(near: &ce_platform::Near, spot: Spot, w: f32, h: f32) -> (f32, f32) {
+    let (left, top, right, bottom) = near.room;
+    let along = |n: u8, from: f32, to: f32| from + (to - from) * n as f32 / 2.0;
+    (along(spot.0, left + GAP, right - GAP - w), along(spot.1, top + GAP, bottom - GAP - h))
+}
+
+fn nearest(near: &ce_platform::Near, (x, y): (f32, f32), w: f32, h: f32) -> Spot {
+    let far = |s: &Spot| {
+        let at = place(near, *s, w, h);
+        (at.0 - x).hypot(at.1 - y)
+    };
+    (0..9).map(|n| Spot(n % 3, n / 3)).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(Spot(1, 0))
+}
+
+fn open(show: Show, cx: &mut App) -> Option<impl Future<Output = Result<WindowHandle<Board>>> + use<>> {
+    let near = ce_platform::near(show.screen)?;
     let scale = scale(&near);
     let (w, h) = (WIDTH * scale, HEIGHT * scale);
-    let (x, y) = place(&near, w, h);
+    let (x, y) = place(&near, show.spot, w, h);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) })),
         display_id: Some(DisplayId::new(near.screen)),
@@ -444,17 +602,20 @@ fn open(typing: Typing, cx: &mut App) -> Option<impl Future<Output = Result<Wind
         inactive_frame_interval: None,
         ..Default::default()
     };
-    say(Said::At(near.screen, (x, y, x + w, y + h)));
     Some(cx.open_window(options, move |window, cx| {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        let raw = match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
             #[cfg(target_os = "macos")]
-            Ok(RawWindowHandle::AppKit(h)) => ce_platform::float(h.ns_view.as_ptr()),
+            Ok(RawWindowHandle::AppKit(h)) => Some(h.ns_view.as_ptr()),
             #[cfg(windows)]
-            Ok(RawWindowHandle::Win32(h)) => ce_platform::float(h.hwnd.get() as _),
-            _ => {}
+            Ok(RawWindowHandle::Win32(h)) => Some(h.hwnd.get() as _),
+            _ => None,
+        };
+        let home = raw.map(|window| Home { window, near, spot: show.spot, scale });
+        if let Some(h) = &home {
+            ce_platform::float(h.window);
         }
-        cx.new(|_| Board::new(typing, scale))
+        cx.new(|_| Board { home, ..Board::new(show.typing, scale) })
     }))
 }
 
@@ -469,22 +630,25 @@ pub fn run() {
         let (tell, told) = async_channel::unbounded();
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-                let _ = tell.send_blocking(from_line(&line));
+                let _ = tell.send_blocking(from_show(&line));
             }
             // The app has gone.
             std::process::exit(0);
         });
         cx.spawn(async move |cx| {
             let mut window: Option<WindowHandle<Board>> = None;
-            while let Ok(mut typing) = told.recv().await {
+            while let Ok(mut show) = told.recv().await {
                 // Only the newest matters.
                 while let Ok(newer) = told.try_recv() {
-                    typing = newer;
+                    show = newer;
                 }
-                window = match (window, typing) {
+                window = match (window, show) {
                     (Some(w), Some(t)) => w
                         .update(cx, |board, _, cx| {
-                            board.set(t);
+                            board.set(t.typing);
+                            if board.home.is_some_and(|h| h.spot != t.spot) {
+                                board.go_to(t.spot, cx);
+                            }
                             cx.notify();
                         })
                         .is_ok()
@@ -495,7 +659,13 @@ pub fn run() {
                     }
                     (None, Some(t)) => match cx.update(|cx| open(t, cx)) {
                         Some(opening) => match opening.await {
-                            Ok(w) => Some(w),
+                            Ok(w) => {
+                                // GPUI makes it a little larger, for a frame it doesn't have.
+                                if let Ok(Some(home)) = w.update(cx, |board, _, _| board.home) {
+                                    home.go();
+                                }
+                                Some(w)
+                            }
                             // The app sees this copy end, and stops typing.
                             Err(_) => std::process::exit(1),
                         },
@@ -511,38 +681,45 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Click, Said, Typing, from_line, from_said, place, said_line, to_line};
+    use super::{Click, Said, Show, Spot, Typing, clear_of, from_said, from_show, nearest, place, said_line, show_line};
 
     #[test]
     fn what_to_show_survives_the_pipe() {
         let words = vec!["the".into(), "I'm".into()];
         for (word, words, chosen) in [("th", words.clone(), None), ("th", words.clone(), Some(0)), ("th", words, Some(2)), ("a@b", vec![], Some(0)), ("", vec![], None)] {
-            let t = Typing { row: 3, column: 12, capitals: true, more: false, locked: true, typed: 12, private: false, off: true, done: true, word: word.into(), words, chosen };
-            assert_eq!(from_line(&to_line(&t)), Some(t));
+            let t = Typing { row: 3, column: 12, moving: true, capitals: true, more: false, locked: true, typed: 12, private: false, off: true, done: true, word: word.into(), words, chosen };
+            let s = Show { typing: t, spot: Spot(2, 1), screen: (-300, 40) };
+            assert_eq!(from_show(&show_line(&s)), Some(s));
         }
-        assert_eq!(from_line("-"), None);
+        assert_eq!(from_show("-"), None);
         let clicks = [Click::Key(3, 12), Click::Word(4), Click::Press, Click::Space, Click::Enter, Click::Delete(true), Click::Delete(false), Click::Capitals, Click::Along(true), Click::Jump(2), Click::Back, Click::Close];
-        for s in clicks.map(Said::Click).into_iter().chain([Said::At(7, (-1920.0, 0.5, 3.0, 4.25))]) {
+        for s in clicks.map(Said::Click).into_iter().chain([Said::At(7, (-1920.0, 0.5, 3.0, 4.25)), Said::Spot(Spot(0, 2))]) {
             assert_eq!(from_said(&said_line(s)), Some(s));
         }
         assert!(["", "key 4 0", "key", "jump x"].iter().all(|l| from_said(l).is_none()));
     }
 
     #[test]
-    fn the_keyboard_never_covers_the_pointer_or_leaves_the_screen() {
+    fn the_keyboard_opens_clear_of_the_text_and_never_leaves_the_screen() {
         for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (1512.0, 982.0), (1080.0, 1920.0)] {
             // A second screen, which needn't start at nothing.
             for (left, top) in [(0.0, 0.0), (-1920.0, 200.0)] {
                 for i in 0..=20 {
                     for j in 0..=20 {
                         let pointer = (left + w * i as f32 / 20.0, top + h * j as f32 / 20.0);
-                        let near = ce_platform::Near { screen: 0, pointer, room: (left, top, left + w, top + h - 48.0), height: h };
+                        let near = ce_platform::Near { screen: 0, at: pointer, global: (0, 0), room: (left, top, left + w, top + h - 48.0), height: h };
                         let s = super::scale(&near);
                         let (pw, ph) = (super::WIDTH * s, super::HEIGHT * s);
-                        let (x, y) = place(&near, pw, ph);
-                        assert!(x >= left && y >= top && x + pw <= left + w + 0.1 && y + ph <= top + h - 47.9, "{near:?} {x},{y}");
+                        let (x, y) = place(&near, clear_of(&near), pw, ph);
                         let over = pointer.0 > x && pointer.0 < x + pw && pointer.1 > y && pointer.1 < y + ph;
                         assert!(!over, "{near:?} {x},{y}");
+                        assert_eq!(clear_of(&near).1 == 0, pointer.1 >= top + 20.0 + ph + 24.0, "at the top unless that's where the text is");
+                        for spot in (0..9).map(|n| Spot(n % 3, n / 3)) {
+                            let (x, y) = place(&near, spot, pw, ph);
+                            assert!(x >= left && y >= top && x + pw <= left + w + 0.1 && y + ph <= top + h - 47.9, "{near:?} {x},{y}");
+                            let back = place(&near, nearest(&near, (x + 3.0, y - 3.0), pw, ph), pw, ph);
+                            assert!((back.0 - x).hypot(back.1 - y) < 5.0);
+                        }
                     }
                 }
             }

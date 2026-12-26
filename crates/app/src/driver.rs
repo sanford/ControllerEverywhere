@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use ce_core::{Click, Engine, Hold, Input, Out};
 use ce_input::Controllers;
-use ce_platform::{Output, Private, Quiet};
+use ce_platform::{Focus, Output, Quiet};
 
 use crate::guard::Guard;
 use crate::keys::Keyboard;
@@ -29,11 +29,13 @@ pub enum Ask {
 const BUSY: Duration = Duration::from_millis(4);
 const IDLE: Duration = Duration::from_millis(8);
 const NO_PAD: Duration = Duration::from_millis(50);
+/// How long the keyboard waits to learn where the text is.
+const A_MOMENT: Duration = Duration::from_millis(200);
 
 pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     let mut guard = Guard::start(dry);
     let quiet = Quiet::start();
-    let (mut keyboard, mut private) = (Keyboard::default(), Private::default());
+    let (mut keyboard, mut focus, mut opened) = (Keyboard::default(), Focus::default(), None);
     let mut pads = match Controllers::new() {
         Ok(c) => c,
         Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
@@ -82,14 +84,22 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
             keyboard.ready();
         }
         let typing = engine.typing();
-        if let Some(private) = private.look(typing.is_some()) {
-            engine.typing_into(private);
+        let on = focus.look(typing.is_some());
+        if let Some(on) = on {
+            engine.typing_into(on.private);
+        }
+        for way in engine.shoves() {
+            keyboard.shove(way);
         }
         // A click anywhere else may have moved the text cursor.
         if mouse && ce_platform::near_pointer().is_some_and(|n| !keyboard.under(&n)) {
             engine.text_moved();
         }
-        if !keyboard.show(typing) {
+        // It opens clear of the text, which can take a moment to find.
+        opened = typing.is_some().then(|| opened.unwrap_or(now));
+        let finding = !keyboard.open() && on.is_none_or(|on| on.text.is_none()) && !cfg!(target_os = "macos") && opened.is_some_and(|at| now - at < A_MOMENT);
+        let clear_of = || on.and_then(|on| ce_platform::near(on.text?)).or_else(ce_platform::near_pointer);
+        if !finding && !keyboard.show(typing, clear_of) {
             // Nobody can type with a keyboard they can't see.
             engine.stop_typing();
         }

@@ -16,6 +16,7 @@ fn main() {
         ("letters", Typing { row: 0, column: 7, word: "th".into(), words: words("the that this that's"), ..Default::default() }),
         ("words", Typing { row: 0, column: 7, word: "th".into(), words: words("the that this that's"), chosen: Some(0), ..Default::default() }),
         ("done", Typing { row: 0, column: 4, word: "the".into(), done: true, words: words("teh they their then"), ..Default::default() }),
+        ("moving", Typing { row: 0, column: 4, moving: true, word: "the".into(), words: words("they their then these"), ..Default::default() }),
         ("private", Typing { row: 0, column: 7, private: true, off: true, ..Default::default() }),
         ("capitals", Typing { row: 3, column: 3, capitals: true, more: true, ..Default::default() }),
     ] {

@@ -12,15 +12,26 @@ use windows as os;
 mod login;
 pub use login::{start_at_login, starts_at_login};
 
-/// Where the pointer is on its own screen, and the part of that screen there is
-/// to draw on, all in GPUI's points.
+/// Where something is on its own screen, and the part of that screen there is to
+/// draw on, all in GPUI's points.
 #[derive(Clone, Copy, Debug)]
 pub struct Near {
     pub screen: u64,
-    pub pointer: (f32, f32),
+    pub at: (f32, f32),
+    /// The same place, as `near` takes it.
+    pub global: (i32, i32),
     /// Left, top, right, bottom.
     pub room: (f32, f32, f32, f32),
     pub height: f32,
 }
 
-pub use os::{Output, Private, Quiet, SingleInstance, allowed, ask_permission, detach, float, let_front, mouse_down, near_pointer, prepare, release, started, stay_responsive};
+/// What's being typed into.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Focused {
+    /// A password box, or it wouldn't say.
+    pub private: bool,
+    /// Where the text cursor is, if it's known, as `near` takes it.
+    pub text: Option<(i32, i32)>,
+}
+
+pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, float, let_front, mouse_down, move_window, near, near_pointer, prepare, release, started, stay_responsive};

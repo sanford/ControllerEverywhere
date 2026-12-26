@@ -291,8 +291,9 @@ fn push(e: &mut Engine, button: Button, at: u64) {
 /// Typing somewhere that isn't private.
 fn open() -> Engine {
     let mut e = with_pad();
-    push(&mut e, Button::North, 0);
+    push(&mut e, Button::LeftStick, 0);
     e.typing_into(false);
+    e.tick(ms(6));
     e
 }
 
@@ -316,7 +317,7 @@ fn spell(e: &mut Engine, what: &str, at: &mut u64) {
         }
         if c.is_ascii_uppercase() != e.typing().unwrap().capitals && c.is_ascii_alphabetic() {
             *at += 200;
-            push(e, Button::LeftStick, *at);
+            push(e, Button::RightStick, *at);
         }
         *at += 200;
         push(e, Button::South, *at);
@@ -347,7 +348,7 @@ fn everything_on_a_keyboard_can_be_typed() {
                 (0..row).for_each(|_| { at += 200; push(&mut e, Button::Down, at) });
                 (0..column).for_each(|_| { at += 200; push(&mut e, Button::Right, at) });
                 if shift {
-                    push(&mut e, Button::LeftStick, at + 10);
+                    push(&mut e, Button::RightStick, at + 10);
                 }
                 push(&mut e, Button::South, at + 50);
                 all.push_str(&typed(&mut e));
@@ -435,7 +436,7 @@ fn sentences_start_with_a_capital_unless_told_not_to() {
     let (mut e, mut at) = (open(), 0);
     spell(&mut e, "Hi. ", &mut at);
     assert!(e.typing().unwrap().capitals && !e.typing().unwrap().more);
-    push(&mut e, Button::LeftStick, at + 10);
+    push(&mut e, Button::RightStick, at + 10);
     assert!(!e.typing().unwrap().capitals);
     at += 100;
     spell(&mut e, "a. ", &mut at);
@@ -447,7 +448,7 @@ fn sentences_start_with_a_capital_unless_told_not_to() {
 #[test]
 fn a_password_is_never_guessed_at_and_an_address_isnt_a_word() {
     let mut e = with_pad();
-    push(&mut e, Button::North, 0);
+    push(&mut e, Button::LeftStick, 0);
     let mut at = 0;
     spell(&mut e, "th", &mut at);
     let t = e.typing().unwrap();
@@ -539,7 +540,7 @@ fn the_triggers_jump_to_numbers_and_symbols_and_back() {
 #[test]
 fn typing_stops_the_pointer_and_closing_doesnt_throw_it() {
     let mut e = with_pad();
-    push(&mut e, Button::North, 0);
+    push(&mut e, Button::LeftStick, 0);
     stick(&mut e, 1.0, 0.0, 10);
     push(&mut e, Button::East, 20);
     e.tick(ms(40));
@@ -558,8 +559,8 @@ fn capitals_by_a_tap_a_lock_or_a_hold() {
         for w in what.chars() {
             at += 20;
             match w {
-                '(' => press(e, Button::LeftStick, true, at),
-                ')' => press(e, Button::LeftStick, false, at),
+                '(' => press(e, Button::RightStick, true, at),
+                ')' => press(e, Button::RightStick, false, at),
                 '_' => at += 1000,
                 _ => push(e, Button::South, at),
             }
@@ -576,7 +577,7 @@ fn capitals_by_a_tap_a_lock_or_a_hold() {
 fn backspace_repeats_and_is_let_go_of_however_typing_ends() {
     for how in 0..4 {
         let mut e = with_pad();
-        push(&mut e, Button::North, 0);
+        push(&mut e, Button::LeftStick, 0);
         press(&mut e, Button::West, true, 10);
         e.tick(ms(500));
         assert_eq!(e.take(), [Out::Hold { what: Hold::Backspace, down: true }, Out::Repeat(Hold::Backspace)]);
@@ -596,7 +597,7 @@ fn backspace_repeats_and_is_let_go_of_however_typing_ends() {
 fn a_drag_ends_as_the_keyboard_opens_and_menu_is_enter() {
     let mut e = with_pad();
     axis(&mut e, Axis::RightTrigger, 1.0, 0);
-    push(&mut e, Button::North, 10);
+    push(&mut e, Button::LeftStick, 10);
     assert_eq!(e.take(), [Out::Hold { what: L, down: true }, Out::Hold { what: L, down: false }]);
     axis(&mut e, Axis::RightTrigger, 0.0, 20);
     push(&mut e, Button::Start, 30);
@@ -639,4 +640,58 @@ fn a_mouse_can_do_all_of_it() {
     assert_eq!(e.take(), [Out::Hold { what: Hold::Backspace, down: false }]);
     e.clicked(Click::Key(0, 0), ms(92_002));
     assert_eq!(e.take(), [], "it's closed");
+}
+
+#[test]
+fn the_left_stick_opens_and_closes_and_the_right_one_always_scrolls() {
+    let mut e = with_pad();
+    stick(&mut e, 0.5, 0.0, 0);
+    push(&mut e, Button::LeftStick, 10);
+    e.typing_into(false);
+    e.take();
+    e.tick(ms(400));
+    assert_eq!(e.typing().unwrap().column, 0, "pressing the stick pushes it too");
+    stick(&mut e, 0.0, 0.0, 410);
+    axis(&mut e, Axis::RightY, 1.0, 420);
+    e.tick(ms(430));
+    assert!(matches!(e.take()[..], [Out::Scroll { dx: 0.0, dy }] if dy > 0.0));
+    assert_eq!(e.typing().unwrap().row, 0);
+    axis(&mut e, Axis::RightY, 0.0, 440);
+    push(&mut e, Button::LeftStick, 500);
+    assert!(e.typing().is_none());
+    push(&mut e, Button::North, 600);
+    assert_eq!(e.take(), [], "Y is free");
+}
+
+#[test]
+fn view_and_the_right_stick_move_the_keyboard_a_step_at_a_time() {
+    let mut e = open();
+    let right = |e: &mut Engine, x, y, at: u64| {
+        axis(e, Axis::RightX, x, at);
+        axis(e, Axis::RightY, y, at);
+        e.tick(ms(at + 1));
+    };
+    press(&mut e, Button::Back, true, 0);
+    e.tick(ms(5));
+    assert!(!e.typing().unwrap().moving, "not for a tap");
+    e.tick(ms(200));
+    assert!(e.typing().unwrap().moving);
+    for (x, y, way) in [(0.0, 1.0, (0, 1)), (1.0, 0.2, (1, 0)), (-0.7, -0.7, (-1, -1))] {
+        for t in 0..20 {
+            right(&mut e, x, y, 210 + t);
+        }
+        assert_eq!(e.shoves(), [way], "once a push");
+        right(&mut e, 0.0, 0.0, 240);
+    }
+    right(&mut e, 0.0, 1.0, 250);
+    press(&mut e, Button::Back, false, 260);
+    e.tick(ms(270));
+    assert_eq!(e.take(), [], "neither Escape nor scrolling");
+    assert!(!e.typing().unwrap().moving);
+    right(&mut e, 0.0, 0.0, 280);
+    right(&mut e, 0.0, 1.0, 290);
+    assert!(matches!(e.take()[..], [Out::Scroll { .. }]));
+    right(&mut e, 0.0, 0.0, 300);
+    push(&mut e, Button::Back, 310);
+    assert_eq!(e.take(), [Out::Tap(Tap::Escape)]);
 }

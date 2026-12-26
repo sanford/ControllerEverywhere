@@ -273,16 +273,16 @@ impl Output {
     }
 }
 
-/// Whether what's being typed into is private. macOS itself keeps keys from
+/// What's being typed into. macOS itself keeps keys from
 /// other programs then, in password boxes and wherever else an app asks.
 #[derive(Default)]
-pub struct Private(());
+pub struct Focus(());
 
-impl Private {
-    /// `None` until it's known.
-    pub fn look(&mut self, typing: bool) -> Option<bool> {
+impl Focus {
+    /// `None` until it's known. It doesn't look for the text cursor yet.
+    pub fn look(&mut self, typing: bool) -> Option<crate::Focused> {
         // SAFETY: a plain query.
-        typing.then(|| unsafe { IsSecureEventInputEnabled() })
+        typing.then(|| crate::Focused { private: unsafe { IsSecureEventInputEnabled() }, text: None })
     }
 }
 
@@ -292,7 +292,12 @@ pub fn mouse_down() -> bool {
 }
 
 pub fn near_pointer() -> Option<crate::Near> {
-    let (at, mut id, mut n) = (pointer(), 0, 0);
+    let at = pointer();
+    near((at.x as i32, at.y as i32))
+}
+
+pub fn near(global: (i32, i32)) -> Option<crate::Near> {
+    let (at, mut id, mut n) = (Point { x: global.0 as f64, y: global.1 as f64 }, 0, 0);
     // SAFETY: plain queries, with room for the one display asked for.
     let b = unsafe {
         if CGGetDisplaysWithPoint(at, 1, &mut id, &mut n) != 0 || n == 0 {
@@ -302,7 +307,7 @@ pub fn near_pointer() -> Option<crate::Near> {
     };
     let (w, h) = (b.size.x as f32, b.size.y as f32);
     // Below the menu bar.
-    Some(crate::Near { screen: id as u64, pointer: ((at.x - b.origin.x) as f32, (at.y - b.origin.y) as f32), room: (0.0, 38.0, w, h), height: h })
+    Some(crate::Near { screen: id as u64, at: ((at.x - b.origin.x) as f32, (at.y - b.origin.y) as f32), global, room: (0.0, 38.0, w, h), height: h })
 }
 
 /// Keeps a window from taking the keyboard when it's clicked. `view` is its live NSView, on the main thread.
@@ -313,6 +318,21 @@ pub fn float(view: *mut c_void) {
         let set: extern "C" fn(*mut c_void, *mut c_void, bool) = std::mem::transmute(objc_msgSend as *const ());
         let window = get(view, sel_registerName(c"window".as_ptr()));
         set(window, sel_registerName(c"setBecomesKeyOnlyIfNeeded:".as_ptr()), true);
+    }
+}
+
+/// Puts a window at this place, given like `near`'s. `view` is its live NSView,
+/// on the main thread. GPUI hears of it at once, so not while it's busy.
+pub fn move_window(view: *mut c_void, near: &crate::Near, (x, y, _, _): (f32, f32, f32, f32)) {
+    // SAFETY: the messages match the methods' types, and a nil window ignores them.
+    unsafe {
+        let get: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+        let set: extern "C" fn(*mut c_void, *mut c_void, Point) = std::mem::transmute(objc_msgSend as *const ());
+        let window = get(view, sel_registerName(c"window".as_ptr()));
+        // AppKit counts up from the bottom of the main screen.
+        let (on, main) = (CGDisplayBounds(near.screen as u32), CGDisplayBounds(CGMainDisplayID()));
+        let to = Point { x: on.origin.x + x as f64, y: main.size.y - (on.origin.y + y as f64) };
+        set(window, sel_registerName(c"setFrameTopLeftPoint:".as_ptr()), to);
     }
 }
 

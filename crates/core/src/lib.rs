@@ -174,7 +174,7 @@ fn does(b: Button) -> Does {
         Button::RightShoulder => Does::Tap(Tap::Forward),
         Button::Back => Does::TapOnRelease(Tap::Escape),
         Button::Start => Does::TapOnRelease(Tap::Launcher),
-        // North opens the keyboard. The left trigger slows the pointer.
+        // The left stick's press opens the keyboard. North is free. The left trigger slows the pointer.
         _ => Does::Nothing,
     }
 }
@@ -190,8 +190,13 @@ struct Pad {
     down: BTreeSet<Button>,
     /// Back and Start, once they've paused or resumed: letting go does nothing.
     spent: BTreeSet<Button>,
-    /// Was typing: the pointer and scrolling wait for the sticks to rest.
+    /// The keyboard has just opened or closed: what the sticks do waits for them
+    /// to rest.
     resting: bool,
+    /// The right stick moved the keyboard, and doesn't again until it's let back.
+    shoved: bool,
+    /// Nor does it scroll until it rests.
+    settling: bool,
 }
 
 #[derive(Default)]
@@ -205,6 +210,8 @@ pub struct Engine {
     held: BTreeMap<Hold, BTreeSet<(PadId, Button)>>,
     repeat: Option<(Hold, Duration)>,
     all_the_way: Option<Duration>,
+    /// Where the keyboard was told to go: across, then down.
+    shoves: Vec<(i8, i8)>,
     last: Duration,
     out: Vec<Out>,
 }
@@ -270,6 +277,12 @@ impl Engine {
         let dead = self.settings.dead_zone;
         self.repeat.is_some()
             || self.pads.values().any(|p| p.dpad.waiting() || (!self.paused && (p.left.0.hypot(p.left.1) > dead || p.right.0.hypot(p.right.1) > dead)))
+    }
+
+    /// Ways the keyboard was moved since the last call: -1, 0 or 1 across, then
+    /// down.
+    pub fn shoves(&mut self) -> Vec<(i8, i8)> {
+        std::mem::take(&mut self.shoves)
     }
 
     /// Everything decided since the last call.
@@ -383,7 +396,7 @@ impl Engine {
             };
             match button {
                 _ if way.is_some() => way.into_iter().for_each(|w| keys.dpad(w, down, now)),
-                Button::South | Button::RightStick if down => keys.press(&mut self.out),
+                Button::South if down => keys.press(&mut self.out),
                 Button::North if down => keys.space(&mut self.out),
                 Button::West if down => {
                     self.erase(pad, now);
@@ -396,16 +409,21 @@ impl Engine {
                 Button::LeftShoulder if down => keys.along(false),
                 Button::RightShoulder if down => keys.along(true),
                 Button::RightTrigger if down => keys.jump(SYMBOLS),
-                Button::LeftStick => keys.shift(down, now),
+                Button::RightStick => keys.shift(down, now),
+                Button::LeftStick if down => self.stop_typing(),
                 Button::Start if !down => keys.enter(&mut self.out),
                 Button::Back => self.usual(pad, button, down, now),
                 _ => {}
             }
-        } else if button == Button::North && down {
+        } else if button == Button::LeftStick && down {
             // Not another's, who is in the middle of a word.
             if self.typing.is_none() {
                 self.release_all();
                 self.typing = Some((pad, Keys::default()));
+                // Pressing a stick pushes it a little too.
+                if let Some(p) = self.pads.get_mut(&pad) {
+                    p.resting = true;
+                }
             }
         } else {
             self.usual(pad, button, down, now);
@@ -522,10 +540,29 @@ impl Engine {
             p.resting &= p.left.0.hypot(p.left.1).max(p.right.0.hypot(p.right.1)) > s.dead_zone;
         }
         if let Some((pad, keys)) = &mut self.typing
-            && let Some(p) = self.pads.get(pad)
+            && let Some(p) = self.pads.get_mut(pad)
         {
-            let far = |v: (f32, f32)| v.0.hypot(v.1);
-            keys.aim(if far(p.right) > far(p.left) { p.right } else { p.left }, s.dead_zone, now);
+            keys.aim(if p.resting { (0.0, 0.0) } else { p.left }, s.dead_zone, now);
+            let holding = p.down.contains(&Button::Back) && !p.down.contains(&Button::Start);
+            keys.holding(holding, now);
+            let (x, y) = p.right;
+            let far = x.hypot(y);
+            if holding {
+                p.settling = true;
+                if far < 0.35 {
+                    p.shoved = false;
+                } else if far > 0.6 && !p.shoved {
+                    p.shoved = true;
+                    // So that letting go isn't Escape.
+                    p.spent.insert(Button::Back);
+                    // Eight ways, each as wide.
+                    let way = |v: f32| if v.abs() > far * 0.383 { v.signum() as i8 } else { 0 };
+                    self.shoves.push((way(x), way(y)));
+                }
+            }
+        }
+        for p in self.pads.values_mut() {
+            p.settling &= p.down.contains(&Button::Back) || p.right.0.hypot(p.right.1) > s.dead_zone;
         }
         let typing = self.typing.as_ref().map(|t| t.0);
         // With several controllers, the stick pushed furthest is the one meant.
@@ -533,7 +570,7 @@ impl Engine {
             self.pads.iter().map(|(id, p)| (tilt(of(*id, p), s.dead_zone), p.slow.amount())).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
         };
         let ((x, y, t), slow) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.left });
-        let ((sx, sy, st), _) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.right });
+        let ((sx, sy, st), _) = most(&|_, p| if p.resting || p.settling { (0.0, 0.0) } else { p.right });
         if t > 0.0 {
             // Fine near the middle, quick at the edge, quicker if it stays there.
             let since = if t > 0.95 && slow == 0.0 { Some(*self.all_the_way.get_or_insert(now)) } else { None };

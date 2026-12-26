@@ -7,7 +7,7 @@ use ce_core::{Hold, Tap};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW};
-use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -203,52 +203,68 @@ impl Output {
     }
 }
 
-/// Whether what's being typed into is a password box. Programs can be slow to
-/// say, so a thread of its own does the asking, and only while typing.
+/// Asks what's being typed into. Programs can be slow to say, so a thread of its
+/// own does the asking, and only while typing.
 #[derive(Default)]
-pub struct Private {
-    ask: Option<std::sync::mpsc::Sender<()>>,
-    told: Option<std::sync::mpsc::Receiver<bool>>,
+pub struct Focus {
+    ask: Option<std::sync::mpsc::Sender<u32>>,
+    told: Option<std::sync::mpsc::Receiver<(u32, crate::Focused)>>,
+    /// Which time the keyboard is open. Anything about an earlier one is old.
+    turn: u32,
     asked: Option<Instant>,
-    known: Option<bool>,
+    known: Option<crate::Focused>,
 }
 
-impl Private {
-    /// `None` until it's known.
-    pub fn look(&mut self, typing: bool) -> Option<bool> {
+impl Focus {
+    /// `None` until it's known. Where the text cursor is, is from when typing
+    /// started.
+    pub fn look(&mut self, typing: bool) -> Option<crate::Focused> {
         if !typing {
-            // Whatever comes back now is about the last time.
-            *self = Self::default();
+            if self.asked.take().is_some() {
+                self.turn += 1;
+                self.known = None;
+            }
             return None;
         }
         if self.ask.is_none() {
             let (ask, asked) = std::sync::mpsc::channel();
             let (tell, told) = std::sync::mpsc::channel();
-            std::thread::spawn(move || password_boxes(asked, tell));
+            std::thread::spawn(move || answer(asked, tell));
             (self.ask, self.told) = (Some(ask), Some(told));
         }
-        if let Some(p) = self.told.as_ref().and_then(|t| t.try_iter().last()) {
-            (self.known, self.asked) = (Some(p), Some(Instant::now()));
-        } else if self.asked.is_none_or(|t| t.elapsed() > Duration::from_millis(150)) {
-            let _ = self.ask.as_ref().map(|a| a.send(()));
+        let turn = self.turn;
+        if let Some((_, f)) = self.told.as_ref().and_then(|t| t.try_iter().filter(|t| t.0 == turn).last()) {
+            let text = self.known.and_then(|k| k.text).or(f.text);
+            (self.known, self.asked) = (Some(crate::Focused { text, ..f }), Some(Instant::now()));
+        } else if self.asked.is_none_or(|t| t.elapsed() > Duration::from_millis(if self.known.is_some_and(|k| k.text.is_none()) { 40 } else { 150 })) {
+            let _ = self.ask.as_ref().map(|a| a.send(turn));
             self.asked = Some(Instant::now());
         }
         self.known
     }
 }
 
-fn password_boxes(asked: std::sync::mpsc::Receiver<()>, tell: std::sync::mpsc::Sender<bool>) {
+fn answer(asked: std::sync::mpsc::Receiver<u32>, tell: std::sync::mpsc::Sender<(u32, crate::Focused)>) {
     use ::windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
     use ::windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
     // SAFETY: COM is started here, and everything made with it is gone before it ends.
     unsafe {
         let started = CoInitializeEx(None, COINIT_MULTITHREADED);
         if let Ok(ui) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) {
-            while asked.recv().is_ok() {
-                while asked.try_recv().is_ok() {}
+            // The time it's for, and how often it's been asked where the text is.
+            let mut last = (0, 0);
+            while let Ok(mut turn) = asked.recv() {
+                while let Ok(newer) = asked.try_recv() {
+                    turn = newer;
+                }
+                let on = ui.GetFocusedElement();
                 // If a program won't say, it gets no suggestions.
-                let private = ui.GetFocusedElement().and_then(|e| e.CurrentIsPassword()).map_or(true, |p| p.as_bool());
-                if tell.send(private).is_err() {
+                let private = on.as_ref().map_or(true, |e| e.CurrentIsPassword().map_or(true, |p| p.as_bool()));
+                // Browsers only start to say once they've been asked, so more than
+                // once, but the keyboard doesn't chase it.
+                last = if last.0 == turn { (turn, last.1 + 1) } else { (turn, 0) };
+                let text = if last.1 > 8 { None } else { classic_caret().or_else(|| on.ok().and_then(|e| caret(&e))) };
+                if tell.send((turn, crate::Focused { private, text })).is_err() {
                     break;
                 }
             }
@@ -259,6 +275,55 @@ fn password_boxes(asked: std::sync::mpsc::Receiver<()>, tell: std::sync::mpsc::S
     }
 }
 
+/// Where Windows itself draws the text cursor, for programs that let it.
+fn classic_caret() -> Option<(i32, i32)> {
+    // SAFETY: plain queries into structs of the right size.
+    unsafe {
+        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..std::mem::zeroed() };
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+        if thread == 0 || GetGUIThreadInfo(thread, &mut info) == 0 || info.hwndCaret.is_null() || info.rcCaret.bottom <= info.rcCaret.top {
+            return None;
+        }
+        let mut p = POINT { x: info.rcCaret.left, y: (info.rcCaret.top + info.rcCaret.bottom) / 2 };
+        (ClientToScreen(info.hwndCaret, &mut p) != 0).then_some((p.x, p.y))
+    }
+}
+
+/// Where the text cursor is by what a program tells screen readers, or else the
+/// box, if it's too small for that to matter.
+fn caret(on: &::windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<(i32, i32)> {
+    use ::windows::Win32::UI::Accessibility::*;
+    // SAFETY: calls on live objects, whose results own themselves.
+    unsafe {
+        let two = on.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id).and_then(|p| p.GetCaretRange(&mut Default::default()));
+        let range = two.or_else(|_| on.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)?.GetSelection()?.GetElement(0));
+        let at = range.ok().and_then(|r| {
+            first_box(&r).or_else(|| {
+                // A cursor has no width, but the letter it's at does.
+                r.ExpandToEnclosingUnit(TextUnit_Character).ok()?;
+                first_box(&r)
+            })
+        });
+        at.or_else(|| {
+            let b = on.CurrentBoundingRectangle().ok()?;
+            (b.bottom > b.top && b.bottom - b.top <= 160).then_some((b.left, (b.top + b.bottom) / 2))
+        })
+    }
+}
+
+fn first_box(range: &::windows::Win32::UI::Accessibility::IUIAutomationTextRange) -> Option<(i32, i32)> {
+    use ::windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement};
+    // SAFETY: the array is of doubles, left, top, width and height by turns, and
+    // is ours to let go of.
+    unsafe {
+        let boxes = range.GetBoundingRectangles().ok().filter(|b| !b.is_null())?;
+        let mut n = [0f64; 4];
+        let whole = (0..4).all(|i| SafeArrayGetElement(boxes, &(i as i32), (&raw mut n[i]).cast()).is_ok());
+        let _ = SafeArrayDestroy(boxes);
+        (whole && n[3] > 0.0).then_some((n[0] as i32, (n[1] + n[3] / 2.0) as i32))
+    }
+}
+
 /// Whether any mouse button is down, or was since the last time.
 pub fn mouse_down() -> bool {
     // All three are asked, so that none is left over for next time.
@@ -266,12 +331,15 @@ pub fn mouse_down() -> bool {
 }
 
 pub fn near_pointer() -> Option<crate::Near> {
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: a plain query into a struct of the right size.
+    if unsafe { GetCursorPos(&mut p) } == 0 { None } else { near((p.x, p.y)) }
+}
+
+pub fn near((x, y): (i32, i32)) -> Option<crate::Near> {
     // SAFETY: plain queries into structs of the right size.
     unsafe {
-        let mut p = POINT { x: 0, y: 0 };
-        if GetCursorPos(&mut p) == 0 {
-            return None;
-        }
+        let p = POINT { x, y };
         let screen = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
         let (mut dpi, mut same) = (96, 96);
@@ -280,7 +348,7 @@ pub fn near_pointer() -> Option<crate::Near> {
         }
         let v = |n: i32| n as f32 * 96.0 / dpi as f32;
         let (w, m) = (info.rcWork, info.rcMonitor);
-        Some(crate::Near { screen: screen as u64, pointer: (v(p.x), v(p.y)), room: (v(w.left), v(w.top), v(w.right), v(w.bottom)), height: v(m.bottom - m.top) })
+        Some(crate::Near { screen: screen as u64, at: (v(x), v(y)), global: (x, y), room: (v(w.left), v(w.top), v(w.right), v(w.bottom)), height: v(m.bottom - m.top) })
     }
 }
 
@@ -298,6 +366,18 @@ pub fn float(hwnd: *mut core::ffi::c_void) {
         SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         // GPUI asks to be brought to the front by a click, whatever its style.
         SetWindowSubclass(hwnd, Some(unfocused), 1, 0);
+    }
+}
+
+/// Puts a window at this place and size, given like `near`'s. `hwnd` is a live
+/// window of this thread's. GPUI hears of it at once, so not while it's busy.
+pub fn move_window(hwnd: *mut core::ffi::c_void, near: &crate::Near, (x, y, w, h): (f32, f32, f32, f32)) {
+    // SAFETY: as above.
+    unsafe {
+        let (mut dpi, mut same) = (96, 96);
+        GetDpiForMonitor(near.screen as _, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+        let v = |n: f32| (n * dpi as f32 / 96.0).round() as i32;
+        SetWindowPos(hwnd, std::ptr::null_mut(), v(x), v(y), v(w), v(h), SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 
