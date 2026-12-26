@@ -2,7 +2,7 @@
 //! running app picks up each change.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +45,11 @@ impl Chosen {
 
     /// The defaults if there's no file yet, or it can't be read.
     pub fn load(path: &Path) -> Self {
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read(path).map(|b| Self::parse(&b)).unwrap_or_default()
+    }
+
+    fn parse(file: &[u8]) -> Self {
+        serde_json::from_slice(file).unwrap_or_default()
     }
 
     /// All at once, so the app never reads half of it.
@@ -74,17 +78,18 @@ pub fn first_run(path: &Path) -> bool {
     !path.exists() && Chosen::default().save(path).is_ok()
 }
 
-/// Says when the file has changed.
+/// Says when the file has changed. It goes by what's in it, since two saves close
+/// together can carry the same time.
 pub struct Watch {
     path: PathBuf,
-    seen: Option<SystemTime>,
+    seen: Vec<u8>,
     at: Instant,
 }
 
 impl Watch {
     pub fn new(path: PathBuf) -> (Self, Chosen) {
-        let seen = changed(&path);
-        let chosen = Chosen::load(&path);
+        let seen = std::fs::read(&path).unwrap_or_default();
+        let chosen = Chosen::parse(&seen);
         (Self { path, seen, at: Instant::now() }, chosen)
     }
 
@@ -94,16 +99,17 @@ impl Watch {
             return None;
         }
         self.at = Instant::now();
-        let now = changed(&self.path);
+        let now = match std::fs::read(&self.path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            // Busy being saved. Next time, then.
+            Err(_) => return None,
+        };
         (now != self.seen).then(|| {
             self.seen = now;
-            Chosen::load(&self.path)
+            Chosen::parse(&self.seen)
         })
     }
-}
-
-fn changed(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 #[cfg(test)]
@@ -136,6 +142,12 @@ mod tests {
         wait();
         let odd = watch.look().unwrap().settings();
         assert!(odd.pointer_speed > 100.0 && odd.dead_zone <= 0.5, "{odd:?}");
+        // Two saves at the same moment, as far as the clock can tell.
+        let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+        faster.save(&path).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        wait();
+        assert_eq!(watch.look(), Some(faster));
         std::fs::write(&path, "oops").unwrap();
         wait();
         assert_eq!(watch.look(), Some(Chosen::default()));
