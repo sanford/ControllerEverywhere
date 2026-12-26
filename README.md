@@ -1,3 +1,5 @@
+<img src="assets/icon/app.svg" width="96" alt="">
+
 # Controller Everywhere
 
 Use your whole computer with a game controller. From the couch, or because it's easier on your hands.
@@ -28,7 +30,7 @@ It doesn't notice games yet, so pause it before playing.
 ## Running it
 
 - **macOS:** `scripts/bundle-mac.sh`, then open `target/bundle/Controller Everywhere.app` and allow it under Accessibility.
-- **Windows:** `cargo build --release`, then run `target\release\controller-everywhere.exe`. It needs the Visual Studio C++ tools and CMake.
+- **Windows:** `cargo build --release`, then run `target\release\ControllerEverywhere.exe`. It needs the Visual Studio C++ tools and CMake.
 - `--dry-run` prints what it would do and sends nothing.
 
 If the app crashes or hangs with something held down, a small second process lets go of it.

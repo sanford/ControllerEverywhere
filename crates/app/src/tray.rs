@@ -16,37 +16,26 @@ pub enum Chosen {
     Quit,
 }
 
-const SIDE: u32 = 44;
-
-/// A controller: solid when driving, an outline with none connected, and
-/// with two bars across it when paused.
-fn picture(s: &Status) -> Icon {
-    let on = !s.pads.is_empty() && s.allowed;
-    let capsule = |x: f32, y: f32, ax: f32, bx: f32, cy: f32, r: f32| {
-        let t = x.clamp(ax, bx);
-        (x - t).hypot(y - cy) - r
+/// How solid each dot is, from scripts/make-icons.py.
+macro_rules! drawing {
+    ($state:literal) => {
+        if cfg!(target_os = "macos") { (44, include_bytes!(concat!("../../../assets/icon/tray-", $state, "-44.bin")).as_slice()) } else { (32, include_bytes!(concat!("../../../assets/icon/tray-", $state, "-32.bin")).as_slice()) }
     };
-    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
-    for py in 0..SIDE {
-        for px in 0..SIDE {
-            let (x, y) = (px as f32 + 0.5, py as f32 + 0.5);
-            let body = capsule(x, y, 13.0, 31.0, 20.0, 10.0);
-            let grips = ((x - 9.5).hypot(y - 29.0) - 6.0).min((x - 34.5).hypot(y - 29.0) - 6.0);
-            let shape = body.min(grips);
-            let holes = if s.paused {
-                ((x - 18.0).abs() - 2.0).max((y - 20.0).abs() - 6.0).min(((x - 26.0).abs() - 2.0).max((y - 20.0).abs() - 6.0))
-            } else {
-                let cross = ((x - 13.0).abs() - 1.6).max((y - 20.0).abs() - 5.0).min(((x - 13.0).abs() - 5.0).max((y - 20.0).abs() - 1.6));
-                cross.min((x - 28.5).hypot(y - 22.0) - 2.2).min((x - 33.0).hypot(y - 17.5) - 2.2)
-            };
-            let d = if on { shape.max(-holes) } else { shape.abs() - 1.4 };
-            let a = (0.5 - d).clamp(0.0, 1.0);
-            // macOS colours it to suit the menu bar. Windows shows it as it is.
-            let c = if cfg!(target_os = "macos") || s.light_taskbar { 25 } else { 255 };
-            rgba.extend([c, c, c, (a * 255.0) as u8]);
-        }
-    }
-    Icon::from_rgba(rgba, SIDE, SIDE).expect("four bytes for each pixel")
+}
+
+/// The controller: smiling when driving, an outline with none connected, and
+/// with pause bars for eyes when paused.
+fn picture(s: &Status) -> Icon {
+    let (side, solid) = if s.pads.is_empty() || !s.allowed {
+        drawing!("none")
+    } else if s.paused {
+        drawing!("paused")
+    } else {
+        drawing!("on")
+    };
+    // macOS colours it to suit the menu bar. Windows shows it as it is.
+    let c = if cfg!(target_os = "macos") || s.light_taskbar { 25 } else { 255 };
+    Icon::from_rgba(solid.iter().flat_map(|a| [c, c, c, *a]).collect(), side, side).expect("four bytes for each pixel")
 }
 
 fn says(s: &Status) -> String {

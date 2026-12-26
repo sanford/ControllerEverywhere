@@ -2,6 +2,8 @@
 //!
 //!   --dry-run   print what it would do, and send nothing
 #![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
+// The program is ControllerEverywhere, as people see it.
+#![allow(non_snake_case)]
 
 mod driver;
 mod guard;

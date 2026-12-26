@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "ControllerEverywhere"
+path = "src/main.rs"
+
 [dependencies]
 ce-core.workspace = true
 ce-input.workspace = true
@@ -15,3 +19,6 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 async-channel = "2"
 tray-icon = { version = "0.21", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
