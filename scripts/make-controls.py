@@ -15,11 +15,11 @@ BODY = ("M600 232 H470 C410 232 372 262 354 322 C330 402 306 492 306 556 C306 61
 
 # Name, what it does, the line's points from the part to its label.
 SIDES = [
-    ("Left trigger", "Slow the pointer", [(392, 140), (LEFT, 140)]),
+    ("Left trigger", "Slow the pointer", [(400, 168), (374, 142), (LEFT, 142)]),
     ("LB", "Back", [(382, 214), (LEFT, 214)]),
     ("Left stick", "Move the pointer", [(436, 320), (LEFT, 320)]),
     ("D-pad", "Arrow keys", [(494, 438), (LEFT, 438)]),
-    ("Right trigger", "Click, or hold to drag", [(808, 140), (RIGHT, 140)]),
+    ("Right trigger", "Click, or hold to drag", [(800, 168), (826, 142), (RIGHT, 142)]),
     ("RB", "Forward", [(818, 214), (RIGHT, 214)]),
     ("Y", "Nothing yet. Typing is next", [(779, 267), (RIGHT, 267)]),
     ("B", "Right-click", [(824, 320), (RIGHT, 320)]),
@@ -40,7 +40,7 @@ def draw(ink, soft, body, edge, part, letter):
          f'.n{{font-size:20px;font-weight:700;fill:{ink}}}.d{{font-size:18px;fill:{soft}}}'
          f'.b{{font-size:21px;font-weight:700;fill:{letter};text-anchor:middle}}'
          f'.p{{fill:{part}}}.l{{fill:none;stroke:{CORAL};stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}}</style>']
-    half = [f'<path d="M390 187 C390 138 406 112 438 112 C470 112 484 140 486 187 Z" class="p"/>',
+    half = [f'<path d="M378 204 C384 172 402 154 432 152 L488 149 C502 149 509 157 510 170 L511 186 H436 C410 186 392 192 378 204 Z" class="p"/>',
             f'<path d="M362 300 C366 226 392 192 436 192 H502 C518 192 526 204 526 240 V300 Z" class="p"/>',
             f'<path d="{BODY}" fill="{body}" stroke="{edge}" stroke-width="3"/>']
     for flip in ("", ' transform="matrix(-1 0 0 1 1200 0)"'):
