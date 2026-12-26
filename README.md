@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-<p align="center">Use your whole computer with a game controller.<br>From the couch, or because it's easier on your hands.<br><a href="https://www.controllereverywhere.com">www.controllereverywhere.com</a></p>
+<p align="center">Use your whole computer with a game controller.<br>Made for the couch, and for anyone who finds a mouse painful or hard to use.<br><a href="https://www.controllereverywhere.com">www.controllereverywhere.com</a></p>
 
-Pick up a controller and the left stick moves the pointer, A clicks, and the right stick scrolls, in every app. It's for people whose computer is plugged into a TV, and for people who find a mouse and keyboard hard or painful to use. It's free and open source, for macOS and Windows.
+Pick up a controller and the left stick moves the pointer, A clicks, and the right stick scrolls, in every app. It's free and open source, for macOS and Windows.
 
 <p align="center">
   <picture>
