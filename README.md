@@ -20,7 +20,7 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
   <img src="docs/images/keys-letters.png" width="760" alt="The on-screen keyboard: the alphabet in two rows with H lit, numbers and symbols below, and above them the letters typed so far, th, with the suggestions the, that, this and that's">
 </p>
 
-> **Early days.** Pointing, clicking, scrolling and typing work. Noticing games by itself and changing the buttons don't yet.
+> **Early days.** Pointing, clicking, scrolling, typing and pausing for games work. Changing the buttons doesn't yet.
 
 ## Install
 
@@ -35,7 +35,7 @@ Settings opens the first time you start it. Turn on **Start when you sign in** t
 
 **To remove it** on Windows, uninstall it in Settings › Apps, which removes its settings too. On a Mac, turn off Start when you sign in, quit it, and drag it to the Trash.
 
-**To update,** quit it from its icon in the tray or menu bar, then install the newer version over the old one. Your settings stay.
+**To update,** install the newer version over the old one. Your settings stay. On a Mac, if it says the app is in use, quit it from the menu bar first.
 
 ## What it does
 
@@ -44,7 +44,8 @@ Settings opens the first time you start it. Turn on **Start when you sign in** t
 - **Suggests words.** Finish a long word in a few presses, or fix a slip. Nothing you type changes unless you select a suggestion, and there are none in password boxes.
 - **Slows down for small targets.** Hold the left trigger for precise pointing. Hold the stick all the way over to cross a big screen quickly.
 - **Fits your hands.** Set the pointer, scrolling and slow speeds, and how far a stick has to move before it counts. That last one helps with worn sticks and shaky hands. Every setting has big buttons you can press with the controller itself.
-- **Gets out of the way.** Press View and Menu together to pause it, and again to resume. The controller buzzes to tell you.
+- **Steps aside for games.** It pauses when a game comes to the front, and comes back when you leave. A long buzz means paused, and a short one means it's back.
+- **Pauses when you say so.** Press View and Menu together, and again to resume.
 - **Never leaves a button stuck.** If the app crashes with something held down, a small second process lets go of it.
 - **Keeps what you type to itself.** Suggestions come from a word list inside the app. Nothing you type is saved or sent anywhere.
 - **Stays quiet.** It lives in the menu bar or tray, and settings use nothing while they're closed.
@@ -117,7 +118,9 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 
 ## Good to know
 
-- **It doesn't notice games yet.** Pause it before you play.
+- **Games** from Steam, Epic, GOG and Xbox are known by where they're installed, and on a Mac, any app that says it's a game and fills the screen. So far it's been tried with a Steam game on Windows.
+- **Other games and emulators:** press View and Menu once while one fills the screen, and it remembers. It stays on in browsers and video players.
+- **With Steam open,** Steam may also use View and Menu, to leave a game and go back to it.
 - **On a Mac,** allow it in System Settings › Privacy & Security › Accessibility. macOS asks the first time.
 - **On Windows,** it can't yet work in admin prompts, or in programs run as administrator. We've tested a way to do admin prompts, and it's on the way.
 - **Controllers:** used so far with an Xbox Elite 2 on Windows. Others that [SDL](https://www.libsdl.org) knows should work. If yours doesn't, please open an issue.
@@ -127,7 +130,7 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 ## What's next
 
 1. Changing what each button does, with layouts for one hand
-2. Stepping aside by itself when a game starts
+2. Saying so when Steam is using the controller too
 3. Admin prompts on Windows
 4. Linux
 
