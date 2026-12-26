@@ -277,11 +277,6 @@ pub fn prepare() {}
 
 pub fn started() {}
 
-/// The menu bar colours our icon itself.
-pub fn light_taskbar() -> bool {
-    false
-}
-
 /// Keeps macOS from slowing down an app that has no window in front.
 pub fn stay_responsive() {
     type Get = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;

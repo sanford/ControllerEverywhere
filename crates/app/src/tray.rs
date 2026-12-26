@@ -16,26 +16,25 @@ pub enum Chosen {
     Quit,
 }
 
-/// How solid each dot is, from scripts/make-icons.py.
+/// From scripts/make-icons.py.
 macro_rules! drawing {
     ($state:literal) => {
-        if cfg!(target_os = "macos") { (44, include_bytes!(concat!("../../../assets/icon/tray-", $state, "-44.bin")).as_slice()) } else { (32, include_bytes!(concat!("../../../assets/icon/tray-", $state, "-32.bin")).as_slice()) }
+        include_bytes!(concat!("../../../assets/icon/tray-", $state, ".bin"))
     };
 }
 
-/// The controller: smiling when driving, an outline with none connected, and
-/// with pause bars for eyes when paused.
+/// The controller: smiling when driving, with pause bars for eyes when paused,
+/// and no smile with none connected.
 fn picture(s: &Status) -> Icon {
-    let (side, solid) = if s.pads.is_empty() || !s.allowed {
-        drawing!("none")
-    } else if s.paused {
-        drawing!("paused")
+    let off = s.pads.is_empty() || !s.allowed;
+    let (side, rgba) = if cfg!(target_os = "macos") {
+        // How solid each dot is. The menu bar picks the colour.
+        let solid = if off { drawing!("mac-none") } else if s.paused { drawing!("mac-paused") } else { drawing!("mac-on") };
+        (44, solid.iter().flat_map(|a| [0, 0, 0, *a]).collect())
     } else {
-        drawing!("on")
+        (32, if off { drawing!("win-none") } else if s.paused { drawing!("win-paused") } else { drawing!("win-on") }.to_vec())
     };
-    // macOS colours it to suit the menu bar. Windows shows it as it is.
-    let c = if cfg!(target_os = "macos") || s.light_taskbar { 25 } else { 255 };
-    Icon::from_rgba(solid.iter().flat_map(|a| [c, c, c, *a]).collect(), side, side).expect("four bytes for each pixel")
+    Icon::from_rgba(rgba, side, side).expect("four bytes for each dot")
 }
 
 fn says(s: &Status) -> String {
@@ -53,7 +52,7 @@ fn says(s: &Status) -> String {
 impl Tray {
     /// On the main thread, once the app is running.
     pub fn new(chosen: impl Fn(Chosen) + Send + Sync + 'static) -> Result<Self, String> {
-        let s = Status { allowed: true, light_taskbar: ce_platform::light_taskbar(), ..Default::default() };
+        let s = Status { allowed: true, ..Default::default() };
         let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit Controller Everywhere", true, None));
         let hint = MenuItem::new("Back + Start pauses and resumes", false, None);
         let menu = Menu::new();
