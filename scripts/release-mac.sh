@@ -23,16 +23,24 @@ identity=$(security find-identity -v -p codesigning | awk "/Developer ID Applica
 [[ -n $identity ]] || die "no Developer ID Application certificate for team $team"
 SIGN_IDENTITY=$identity TIMESTAMP=1 scripts/bundle-mac.sh
 app="target/bundle/ControllerEverywhere.app"
-zip="target/bundle/ControllerEverywhere-macOS-arm64.zip"
+dmg="target/bundle/ControllerEverywhere.dmg"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+notarize() {
+    xcrun notarytool submit "$1" --keychain-profile "${NOTARY_PROFILE:-lsnet-notary}" --wait | tee "$work/notary.txt"
+    grep -q "status: Accepted" "$work/notary.txt" || die "Apple didn't accept $1"
+}
 
-rm -f "$zip"
-ditto -c -k --keepParent "$app" "$zip"
-xcrun notarytool submit "$zip" --keychain-profile "${NOTARY_PROFILE:-lsnet-notary}" --wait | tee target/bundle/notary.txt
-grep -q "status: Accepted" target/bundle/notary.txt || die "Apple didn't accept it"
-# The ticket goes inside the app, so it opens with no internet too.
+# The app first: its ticket goes inside it, so it opens with no internet too.
+ditto -c -k --keepParent "$app" "$work/app.zip"
+notarize "$work/app.zip"
 xcrun stapler staple "$app"
 spctl --assess --type execute --verbose "$app"
-rm "$zip"
-ditto -c -k --keepParent "$app" "$zip"
-[[ ${2:-} == --no-upload ]] || gh release upload "$tag" "$zip" --clobber
-echo "$zip"
+
+scripts/dmg-mac.sh
+codesign --force --timestamp --sign "$identity" "$dmg"
+notarize "$dmg"
+xcrun stapler staple "$dmg"
+spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+[[ ${2:-} == --no-upload ]] || gh release upload "$tag" "$dmg" --clobber
+echo "$dmg"

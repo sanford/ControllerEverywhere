@@ -84,6 +84,8 @@ cargo build --release
 target\release\ControllerEverywhere.exe
 ```
 
+The installers are made when a release is, as [docs/RELEASING.md](docs/RELEASING.md) says.
+
 `--dry-run` prints what it would do and sends nothing.
 
 | Folder | Job |

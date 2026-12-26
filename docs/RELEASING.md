@@ -2,9 +2,9 @@
 
 1. Set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and commit.
 2. Tag it and push: `git tag v0.1.0 && git push origin main v0.1.0`.
-3. The Release workflow builds and tests the Windows program, then waits. Approve the `release` environment on the run's page, and it's signed and put in a draft release.
-4. On the Mac with the certificate: `scripts/release-mac.sh v0.1.0`. It signs, notarizes and adds the Mac app to the draft.
-5. Try both downloads, edit the notes, and publish the draft.
+3. The Release workflow builds and tests the Windows program, then waits. Approve the `release` environment on the run's page, and it's signed, and its installer, `ControllerEverywhere-Setup.exe`, is put in a draft release.
+4. On the Mac with the certificate: `scripts/release-mac.sh v0.1.0`. It signs and notarizes the app and `ControllerEverywhere.dmg`, and adds the DMG to the draft.
+5. Install from both downloads, uninstall, edit the notes, and publish the draft.
 
 ## Signing
 

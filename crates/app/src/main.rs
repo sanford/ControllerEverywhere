@@ -16,7 +16,21 @@ use std::sync::mpsc::channel;
 use driver::{Ask, Status};
 use tray::{Chosen, Tray};
 
+/// Windows' installer, Velopack, runs the program with one of these as it
+/// installs, updates and removes it, and waits for it to end.
+fn installer_step(step: &str) {
+    if step == "--veloapp-uninstall" {
+        let _ = ce_platform::start_at_login(false);
+        if let Some(folder) = store::path().parent() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
 fn main() {
+    if let Some(step) = std::env::args().nth(1).filter(|a| a.starts_with("--veloapp-")) {
+        return installer_step(&step);
+    }
     ce_platform::prepare();
     if std::env::args().any(|a| a == "--guard") {
         return guard::run();
@@ -52,6 +66,10 @@ fn main() {
         });
         let menu = ask.clone();
         let opener = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::default()));
+        // Nobody looks for a new icon by the clock, so show them settings.
+        if !dry && store::first_run(&store::path()) {
+            opener.lock().unwrap_or_else(|e| e.into_inner()).open();
+        }
         let tray = Tray::new(move |c| {
             if matches!(c, Chosen::Settings) {
                 return opener.lock().unwrap_or_else(|e| e.into_inner()).open();

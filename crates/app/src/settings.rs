@@ -8,6 +8,7 @@ use std::process::{Child, Command, Stdio};
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Theme};
 use gpui_kit::*;
 
@@ -79,6 +80,8 @@ pub struct SettingsWindow {
     chosen: Chosen,
     sliders: Vec<Entity<SliderState>>,
     problem: Option<String>,
+    /// `None` where it can't be offered.
+    pub at_login: Option<bool>,
     /// For light and dark.
     logos: [std::sync::Arc<Image>; 2],
     focus: FocusHandle,
@@ -109,12 +112,18 @@ impl SettingsWindow {
         focus.focus(window, cx);
         let logo = |svg: &[u8]| std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
         let logos = [logo(include_bytes!("../../../assets/logo/light.svg")), logo(include_bytes!("../../../assets/logo/dark.svg"))];
-        Self { path, chosen, sliders, problem: None, logos, focus, _heard: heard }
+        Self { path, chosen, sliders, problem: None, at_login: ce_platform::starts_at_login(), logos, focus, _heard: heard }
     }
 
     fn choose(&mut self, row: usize, to: f32, cx: &mut Context<Self>) {
         *(ROWS[row].get)(&mut self.chosen) = to;
         self.save(cx);
+    }
+
+    fn start_at_login(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.problem = ce_platform::start_at_login(on).err().map(|e| format!("Starting when you sign in: {e}"));
+        self.at_login = ce_platform::starts_at_login();
+        cx.notify();
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -177,6 +186,25 @@ impl Render for SettingsWindow {
         let buttons = BUTTONS.iter().map(|(button, does)| {
             div().flex().gap_4().py_2().border_b_1().border_color(cx.theme().border).child(div().w(px(160.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(*button)).child(div().text_color(quiet).child(*does))
         });
+        let at_login = self.at_login.map(|on| {
+            div()
+                .id("at-login")
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(BIG)
+                .mt_5()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                // The words too: a switch alone is small to hit with a stick.
+                .on_click(cx.listener(move |me, _, _, cx| me.start_at_login(!on, cx)))
+                .child("Start when you sign in")
+                .child(Switch::new("at-login-switch").checked(on).accessibility_label("Start when you sign in").on_change(cx.listener(|me, on: &bool, _, cx| {
+                    cx.stop_propagation();
+                    me.start_at_login(*on, cx);
+                })))
+        });
         div()
             .id("settings")
             .track_focus(&self.focus)
@@ -202,7 +230,7 @@ impl Render for SettingsWindow {
                     .child(
                         div().flex_1().min_w_0().flex().flex_col().gap_5().child(heading("Speed and feel")).children(rows).child(div().flex().justify_end().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
                     )
-                    .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons)),
+                    .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons).children(at_login)),
             )
     }
 }

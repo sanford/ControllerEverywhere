@@ -21,7 +21,11 @@ fn main() {
         });
         let window = cx
             .open_window(size(px(920.0), px(settings::HEIGHT)), |window, cx| {
-                let view = cx.new(|cx| settings::SettingsWindow::new("nowhere.json".into(), window, cx));
+                let view = cx.new(|cx| {
+                    let mut settings = settings::SettingsWindow::new("nowhere.json".into(), window, cx);
+                    settings.at_login = Some(true);
+                    settings
+                });
                 cx.new(|cx| Root::new(view, window, cx))
             })
             .expect("a window");

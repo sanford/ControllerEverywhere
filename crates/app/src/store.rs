@@ -69,6 +69,11 @@ pub fn path() -> PathBuf {
     dir.join("ControllerEverywhere").join("settings.json")
 }
 
+/// Whether this is the first time. Only once: it leaves the defaults behind.
+pub fn first_run(path: &Path) -> bool {
+    !path.exists() && Chosen::default().save(path).is_ok()
+}
+
 /// Says when the file has changed.
 pub struct Watch {
     path: PathBuf,
@@ -117,6 +122,7 @@ mod tests {
     #[test]
     fn a_running_app_sees_a_change_and_survives_a_bad_file() {
         let path = std::env::temp_dir().join(format!("ce-store-{}", std::process::id())).join("settings.json");
+        assert!(first_run(&path) && !first_run(&path));
         let (mut watch, first) = Watch::new(path.clone());
         assert_eq!(first, Chosen::default());
         let wait = || std::thread::sleep(Duration::from_millis(300));

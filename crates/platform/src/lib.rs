@@ -9,4 +9,7 @@ mod windows;
 #[cfg(windows)]
 use windows as os;
 
+mod login;
+pub use login::{start_at_login, starts_at_login};
+
 pub use os::{Output, Quiet, SingleInstance, allowed, ask_permission, detach, let_front, prepare, release, started, stay_responsive};

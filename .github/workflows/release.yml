@@ -1,7 +1,8 @@
 name: Release
 
 # Pushing a `v*` tag builds the Windows program on a fresh GitHub-hosted
-# machine, signs it as Awesome Machinery, LLC, and puts it in a draft release.
+# machine, signs it as Awesome Machinery, LLC, and puts its installer in a
+# draft release.
 # The Mac app is added from a Mac with scripts/release-mac.sh, and a person
 # publishes the draft. See docs/RELEASING.md.
 on:
@@ -37,7 +38,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-unsigned
-          path: target/release/ControllerEverywhere.exe
+          path: |
+            target/release/ControllerEverywhere.exe
+            assets/icon/app.ico
           if-no-files-found: error
 
   # The key never leaves Azure. Azure lets in this repository's `release`
@@ -62,7 +65,9 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       # With the signtool and Azure library that Velopack's vpk carries, pinned.
-      - name: Sign
+      # The program first; then vpk makes the installer, and signs what it adds.
+      # It installs for one person, in %LOCALAPPDATA%, with no admin prompt.
+      - name: Sign, and make the installer
         env:
           ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
           ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
@@ -79,20 +84,38 @@ jobs:
             ConvertTo-Json | Set-Content -Encoding utf8NoBOM $meta
           & "$($signing.FullName)\signtool.exe" sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 `
             /d "ControllerEverywhere" /dlib "$($signing.FullName)\Azure.CodeSigning.Dlib.dll" /dmdf $meta `
-            "$env:RUNNER_TEMP\stage\ControllerEverywhere.exe"
+            (Get-ChildItem -Recurse "$env:RUNNER_TEMP\stage" -Filter ControllerEverywhere.exe).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = "$env:RUNNER_TEMP\app"
+          New-Item -ItemType Directory $app | Out-Null
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP\stage" -Filter ControllerEverywhere.exe | Copy-Item -Destination $app
+          $icon = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\stage" -Filter app.ico).FullName
+          & "$tools\vpk.exe" pack --packId ControllerEverywhere --packVersion $env:GITHUB_REF_NAME.Substring(1) `
+            --packTitle ControllerEverywhere --packAuthors 'Awesome Machinery' --packDir $app `
+            --mainExe ControllerEverywhere.exe --skipVeloAppCheck --icon $icon --shortcuts StartMenuRoot `
+            --noPortable --outputDir "$env:RUNNER_TEMP\out" --azureTrustedSignFile $meta
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP\out\ControllerEverywhere-win-Setup.exe" "$env:RUNNER_TEMP\ControllerEverywhere-Setup.exe"
       # The certificate lasts days. The timestamp keeps the signature good after.
-      - name: Check the signature
+      # The installer, and every program it puts on the computer.
+      - name: Check the signatures
         run: |
-          $s = Get-AuthenticodeSignature "$env:RUNNER_TEMP\stage\ControllerEverywhere.exe"
-          Write-Host "$($s.Status)  $($s.SignerCertificate.Subject)  timestamped by: $($s.TimeStamperCertificate.Subject)"
-          if ($s.Status -ne 'Valid') { throw "not validly signed: $($s.StatusMessage)" }
-          if ($s.SignerCertificate.Subject -notlike '*O="Awesome Machinery, LLC"*') { throw "signed by someone else" }
-          if (-not $s.TimeStamperCertificate) { throw "not timestamped" }
+          $ErrorActionPreference = 'Stop'
+          Copy-Item "$env:RUNNER_TEMP\out\*-full.nupkg" "$env:RUNNER_TEMP\package.zip"
+          Expand-Archive "$env:RUNNER_TEMP\package.zip" "$env:RUNNER_TEMP\package"
+          $inside = @(Get-ChildItem -Recurse "$env:RUNNER_TEMP\package" -Include *.exe, *.dll)
+          if ($inside.Name -notcontains 'ControllerEverywhere.exe') { throw "the package has no ControllerEverywhere.exe" }
+          foreach ($f in @(Get-Item "$env:RUNNER_TEMP\ControllerEverywhere-Setup.exe") + $inside) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            Write-Host "$($f.Name)  $($s.Status)  $($s.SignerCertificate.Subject)  timestamped by: $($s.TimeStamperCertificate.Subject)"
+            if ($s.Status -ne 'Valid') { throw "not validly signed: $($s.StatusMessage)" }
+            if ($s.SignerCertificate.Subject -notlike '*O="Awesome Machinery, LLC"*') { throw "signed by someone else" }
+            if (-not $s.TimeStamperCertificate) { throw "not timestamped" }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-signed
-          path: ${{ runner.temp }}\stage\ControllerEverywhere.exe
+          path: ${{ runner.temp }}\ControllerEverywhere-Setup.exe
           if-no-files-found: error
 
   draft:
@@ -111,4 +134,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" ControllerEverywhere.exe --draft --verify-tag --generate-notes --title "ControllerEverywhere ${GITHUB_REF_NAME#v}"
+        run: gh release create "$GITHUB_REF_NAME" ControllerEverywhere-Setup.exe --draft --verify-tag --generate-notes --title "ControllerEverywhere ${GITHUB_REF_NAME#v}"
