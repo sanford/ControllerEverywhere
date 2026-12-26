@@ -42,6 +42,8 @@ impl Opener {
 
 /// Easy to hit with a stick.
 const BIG: Pixels = px(44.0);
+/// Everything fits without scrolling.
+pub const HEIGHT: f32 = 790.0;
 
 struct Row {
     name: &'static str,
@@ -77,6 +79,7 @@ pub struct SettingsWindow {
     chosen: Chosen,
     sliders: Vec<Entity<SliderState>>,
     problem: Option<String>,
+    icon: std::sync::Arc<Image>,
     focus: FocusHandle,
     _heard: Vec<Subscription>,
 }
@@ -103,7 +106,8 @@ impl SettingsWindow {
         heard.push(cx.observe_window_appearance(window, |_, window, cx| look(Some(window), cx)));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { path, chosen, sliders, problem: None, focus, _heard: heard }
+        let icon = std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec()));
+        Self { path, chosen, sliders, problem: None, icon, focus, _heard: heard }
     }
 
     fn choose(&mut self, row: usize, to: f32, cx: &mut Context<Self>) {
@@ -160,7 +164,7 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = cx.theme().muted_foreground;
-        let heading = |s: &'static str| div().text_2xl().font_weight(FontWeight::BOLD).child(s);
+        let heading = |s: &'static str| div().text_xl().font_weight(FontWeight::BOLD).child(s);
         let rows: Vec<_> = (0..ROWS.len()).map(|i| self.row(i, cx)).collect();
         let reset = Button::new("reset").outline().h(BIG).px_5().label("Reset to Defaults").on_click(cx.listener(|me, _, window, cx| {
             let mut first = Chosen::default();
@@ -180,6 +184,16 @@ impl Render for SettingsWindow {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_base()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_4()
+                    .pt(px(28.0))
+                    .child(img(self.icon.clone()).size(px(64.0)))
+                    .child(div().text_3xl().font_weight(FontWeight::BOLD).child("Controller Everywhere")),
+            )
             .child(
                 div()
                     .flex()
@@ -213,8 +227,10 @@ pub fn run() {
         gpui_kit::init(cx);
         look(None, cx);
         cx.bind_keys([KeyBinding::new("escape", Close, None), KeyBinding::new("secondary-w", Close, None), KeyBinding::new("secondary-q", Close, None)]);
+        // Shorter on a TV with big scaling, and then it scrolls.
+        let room = cx.primary_display().map_or(px(HEIGHT), |d| d.bounds().size.height - px(100.0));
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(920.0), px(700.0)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(920.0), px(HEIGHT).min(room)), cx)),
             window_min_size: Some(size(px(760.0), px(400.0))),
             titlebar: Some(TitlebarOptions { title: Some("Controller Everywhere".into()), ..Default::default() }),
             ..Default::default()
@@ -272,7 +288,7 @@ mod tests {
     fn every_setting_is_saved_as_its_changed(cx: &mut TestAppContext) {
         let path = file("window");
         cx.update(gpui_kit::init);
-        let window = cx.open_window(size(px(920.0), px(700.0)), |window, cx| {
+        let window = cx.open_window(size(px(920.0), px(HEIGHT)), |window, cx| {
             let view = cx.new(|cx| SettingsWindow::new(path.clone(), window, cx));
             Root::new(view, window, cx)
         });

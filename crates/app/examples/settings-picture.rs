@@ -20,7 +20,7 @@ fn main() {
             gpui_kit::init(cx);
         });
         let window = cx
-            .open_window(size(px(920.0), px(700.0)), |window, cx| {
+            .open_window(size(px(920.0), px(settings::HEIGHT)), |window, cx| {
                 let view = cx.new(|cx| settings::SettingsWindow::new("nowhere.json".into(), window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             })
