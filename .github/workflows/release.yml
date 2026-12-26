@@ -78,7 +78,7 @@ jobs:
           @{ Endpoint = $env:ENDPOINT; CodeSigningAccountName = $env:ACCOUNT; CertificateProfileName = $env:PROFILE } |
             ConvertTo-Json | Set-Content -Encoding utf8NoBOM $meta
           & "$($signing.FullName)\signtool.exe" sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 `
-            /d "Controller Everywhere" /dlib "$($signing.FullName)\Azure.CodeSigning.Dlib.dll" /dmdf $meta `
+            /d "ControllerEverywhere" /dlib "$($signing.FullName)\Azure.CodeSigning.Dlib.dll" /dmdf $meta `
             "$env:RUNNER_TEMP\stage\ControllerEverywhere.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The certificate lasts days. The timestamp keeps the signature good after.
@@ -111,4 +111,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" ControllerEverywhere.exe --draft --verify-tag --generate-notes --title "Controller Everywhere ${GITHUB_REF_NAME#v}"
+        run: gh release create "$GITHUB_REF_NAME" ControllerEverywhere.exe --draft --verify-tag --generate-notes --title "ControllerEverywhere ${GITHUB_REF_NAME#v}"

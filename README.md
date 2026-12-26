@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="assets/icon/app.svg" width="128" alt="A smiling game controller">
-</p>
-
-<h1 align="center">Controller Everywhere</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/dark.svg">
+    <img src="assets/logo/light.svg" width="560" alt="ControllerEverywhere">
+  </picture>
+</h1>
 
 <p align="center">Use your whole computer with a game controller.<br>From the couch, or because it's easier on your hands.</p>
 
@@ -73,7 +74,7 @@ You need [Rust](https://rustup.rs) 1.100 or later, and CMake.
 
 ```sh
 scripts/bundle-mac.sh
-open "target/bundle/Controller Everywhere.app"
+open "target/bundle/ControllerEverywhere.app"
 ```
 
 **Windows**, with the Visual Studio C++ build tools:

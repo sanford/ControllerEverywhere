@@ -5,8 +5,8 @@ fn main() {
     #[cfg(windows)]
     winresource::WindowsResource::new()
         .set_icon("../../assets/icon/app.ico")
-        .set("ProductName", "Controller Everywhere")
-        .set("FileDescription", "Controller Everywhere")
+        .set("ProductName", "ControllerEverywhere")
+        .set("FileDescription", "ControllerEverywhere")
         .set("OriginalFilename", "ControllerEverywhere.exe")
         .compile()
         .expect("the Windows icon and name");

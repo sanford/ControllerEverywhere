@@ -54,7 +54,7 @@ impl Tray {
     /// On the main thread, once the app is running.
     pub fn new(chosen: impl Fn(Chosen) + Clone + Send + Sync + 'static) -> Result<Self, String> {
         let s = Status { allowed: true, ..Default::default() };
-        let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit Controller Everywhere", true, None));
+        let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit ControllerEverywhere", true, None));
         let settings = MenuItem::new("Settings…", true, None);
         let hint = MenuItem::new("Back + Start pauses and resumes", false, None);
         let menu = Menu::new();
@@ -78,7 +78,7 @@ impl Tray {
                 chosen(Chosen::Quit);
             }
         }));
-        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(menu_on_click).with_icon(picture(&s)).with_icon_as_template(true).with_tooltip("Controller Everywhere").build().map_err(|e| e.to_string())?;
+        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(menu_on_click).with_icon(picture(&s)).with_icon_as_template(true).with_tooltip("ControllerEverywhere").build().map_err(|e| e.to_string())?;
         Ok(Self { icon, line, pause })
     }
 
@@ -87,7 +87,7 @@ impl Tray {
         self.line.set_text(&says);
         self.pause.set_text(if s.paused { "Resume" } else { "Pause" });
         // Windows cuts a longer one off at 127.
-        let tip: String = format!("Controller Everywhere\n{says}").chars().take(120).collect();
+        let tip: String = format!("ControllerEverywhere\n{says}").chars().take(120).collect();
         let _ = self.icon.set_tooltip(Some(tip));
         // The one for templates does nothing at all on Windows.
         #[cfg(target_os = "macos")]

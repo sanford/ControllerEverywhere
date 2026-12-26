@@ -79,7 +79,8 @@ pub struct SettingsWindow {
     chosen: Chosen,
     sliders: Vec<Entity<SliderState>>,
     problem: Option<String>,
-    icon: std::sync::Arc<Image>,
+    /// For light and dark.
+    logos: [std::sync::Arc<Image>; 2],
     focus: FocusHandle,
     _heard: Vec<Subscription>,
 }
@@ -106,8 +107,9 @@ impl SettingsWindow {
         heard.push(cx.observe_window_appearance(window, |_, window, cx| look(Some(window), cx)));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let icon = std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec()));
-        Self { path, chosen, sliders, problem: None, icon, focus, _heard: heard }
+        let logo = |svg: &[u8]| std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
+        let logos = [logo(include_bytes!("../../../assets/logo/light.svg")), logo(include_bytes!("../../../assets/logo/dark.svg"))];
+        Self { path, chosen, sliders, problem: None, logos, focus, _heard: heard }
     }
 
     fn choose(&mut self, row: usize, to: f32, cx: &mut Context<Self>) {
@@ -187,12 +189,10 @@ impl Render for SettingsWindow {
             .child(
                 div()
                     .flex()
-                    .items_center()
                     .justify_center()
-                    .gap_4()
                     .pt(px(28.0))
-                    .child(img(self.icon.clone()).size(px(64.0)))
-                    .child(div().text_3xl().font_weight(FontWeight::BOLD).child("Controller Everywhere")),
+                    // As wide as the drawing is for its height.
+                    .child(img(self.logos[cx.theme().is_dark() as usize].clone()).h(px(56.0)).w(px(560.0))),
             )
             .child(
                 div()
@@ -232,7 +232,7 @@ pub fn run() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(920.0), px(HEIGHT).min(room)), cx)),
             window_min_size: Some(size(px(760.0), px(400.0))),
-            titlebar: Some(TitlebarOptions { title: Some("Controller Everywhere".into()), ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some("ControllerEverywhere".into()), ..Default::default() }),
             ..Default::default()
         };
         let opened = gpui_kit::open_window(options, cx, |window, cx| {

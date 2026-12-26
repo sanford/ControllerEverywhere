@@ -22,7 +22,7 @@ grep -q "^version = \"${tag#v}\"" Cargo.toml || die "Cargo.toml doesn't say ${ta
 identity=$(security find-identity -v -p codesigning | awk "/Developer ID Application: .*\\($team\\)/ {print \$2; exit}")
 [[ -n $identity ]] || die "no Developer ID Application certificate for team $team"
 SIGN_IDENTITY=$identity TIMESTAMP=1 scripts/bundle-mac.sh
-app="target/bundle/Controller Everywhere.app"
+app="target/bundle/ControllerEverywhere.app"
 zip="target/bundle/ControllerEverywhere-macOS-arm64.zip"
 
 rm -f "$zip"

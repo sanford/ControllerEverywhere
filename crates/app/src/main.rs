@@ -1,4 +1,4 @@
-//! Controller Everywhere: drive your computer with a game controller.
+//! ControllerEverywhere: drive your computer with a game controller.
 //!
 //!   --dry-run   print what it would do, and send nothing
 #![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
@@ -26,7 +26,7 @@ fn main() {
     }
     let dry = std::env::args().any(|a| a == "--dry-run");
     let Some(_only) = ce_platform::SingleInstance::take() else {
-        eprintln!("Controller Everywhere is already running.");
+        eprintln!("ControllerEverywhere is already running.");
         return;
     };
     let app = gpui_platform::application();

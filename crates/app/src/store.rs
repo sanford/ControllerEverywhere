@@ -66,7 +66,7 @@ pub fn path() -> PathBuf {
     } else {
         var("HOME").join(".config")
     };
-    dir.join("Controller Everywhere").join("settings.json")
+    dir.join("ControllerEverywhere").join("settings.json")
 }
 
 /// Says when the file has changed.
