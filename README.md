@@ -67,7 +67,7 @@ If something stops you from using it, please [open an issue](https://github.com/
   </picture>
 </p>
 
-Named as on an Xbox controller. On others, it's the button in the same place.
+These are the names on an Xbox controller. On a PlayStation or Switch controller, press the button in the same spot.
 
 | Control | Does |
 |---|---|
