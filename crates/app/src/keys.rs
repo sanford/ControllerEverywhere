@@ -71,7 +71,7 @@ fn said_line(what: Said) -> String {
         Click::Space => "space".into(),
         Click::Enter => "enter".into(),
         Click::Delete(down) => format!("delete {}", down as u8),
-        Click::Capitals => "capitals".into(),
+        Click::Capitals(down) => format!("capitals {}", down as u8),
         Click::Along(on) => format!("along {}", on as u8),
         Click::Jump(row) => format!("jump {row}"),
         Click::Back => "back".into(),
@@ -93,7 +93,7 @@ fn from_said(line: &str) -> Option<Said> {
         "space" => Click::Space,
         "enter" => Click::Enter,
         "delete" => Click::Delete(n(1)? == 1),
-        "capitals" => Click::Capitals,
+        "capitals" => Click::Capitals(n(1)? == 1),
         "along" => Click::Along(n(1)? == 1),
         "jump" => Click::Jump(row(1)?),
         "back" => Click::Back,
@@ -532,15 +532,15 @@ impl Render for Board {
             let ways = [("←", spot.0 > 0), ("↑", spot.1 > 0), ("↓", spot.1 < 2), ("→", spot.0 < 2)].map(|(way, can)| div().text_size(px(22.0 * s)).text_color(if can { rgb(CORAL) } else { faint(0.2) }).child(way));
             return root.child(div().absolute().bottom(px(8.0 * s)).w_full().h(px(36.0 * s)).flex().items_center().justify_center().gap(px(14.0 * s)).text_size(px(17.0 * s)).child("Push the right stick to move the keyboard").children(ways));
         }
-        let capitals = if t.locked { "Capitals locked" } else { "Capitals" };
+        let capitals = if t.locked { "Caps lock" } else { "Capitals" };
         root.child(
             div().absolute().bottom(px(8.0 * s)).w_full().flex().justify_center().gap(px(4.0 * s)).text_size(px(17.0 * s)).text_color(faint(0.85)).children([
                 press(hint("A", (0x2f9e44, WHITE), if t.chosen.is_some() { "Select" } else { "Type" }), Click::Press),
-                // Held, it goes on deleting: the app sees the mouse button come up.
+                // These two can be held: the app sees the mouse button come up.
                 press(hint("X", (0x2f7de1, WHITE), "Delete"), Click::Delete(true)),
                 press(hint("Y", (0xf6b91a, GLASS), "Space"), Click::Space),
                 hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Back))),
-                press(hint("Press right stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals), Click::Capitals),
+                press(hint("Press right stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals), Click::Capitals(true)),
                 press(hint("Menu", (GRAY, WHITE), "Enter"), Click::Enter),
                 // A mouse can drag it too, but this is one click.
                 hint("Hold View", (GRAY, WHITE), "Move").on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
@@ -692,7 +692,7 @@ mod tests {
             assert_eq!(from_show(&show_line(&s)), Some(s));
         }
         assert_eq!(from_show("-"), None);
-        let clicks = [Click::Key(3, 12), Click::Word(4), Click::Press, Click::Space, Click::Enter, Click::Delete(true), Click::Delete(false), Click::Capitals, Click::Along(true), Click::Jump(2), Click::Back, Click::Close];
+        let clicks = [Click::Key(3, 12), Click::Word(4), Click::Press, Click::Space, Click::Enter, Click::Delete(true), Click::Delete(false), Click::Capitals(true), Click::Capitals(false), Click::Along(true), Click::Jump(2), Click::Back, Click::Close];
         for s in clicks.map(Said::Click).into_iter().chain([Said::At(7, (-1920.0, 0.5, 3.0, 4.25)), Said::Spot(Spot(0, 2))]) {
             assert_eq!(from_said(&said_line(s)), Some(s));
         }

@@ -552,7 +552,7 @@ fn typing_stops_the_pointer_and_closing_doesnt_throw_it() {
 }
 
 #[test]
-fn capitals_by_a_tap_a_lock_or_a_hold() {
+fn capitals_by_a_press_and_a_lock_by_holding() {
     let mut e = open();
     let mut at = 100;
     let mut run = |e: &mut Engine, what: &str| {
@@ -561,16 +561,23 @@ fn capitals_by_a_tap_a_lock_or_a_hold() {
             match w {
                 '(' => press(e, Button::RightStick, true, at),
                 ')' => press(e, Button::RightStick, false, at),
+                '[' => e.clicked(Click::Capitals(true), ms(at)),
+                ']' => e.click_ended(ms(at)),
                 '_' => at += 1000,
                 _ => push(e, Button::South, at),
             }
+            e.tick(ms(at + 6));
         }
         typed(e)
     };
-    assert_eq!(run(&mut e, "()aa"), "Aa", "a tap is for one letter");
-    assert_eq!(run(&mut e, "()()aa()a"), "AAa", "two lock it, and a third unlocks");
-    assert_eq!(run(&mut e, "(aa)a"), "AAa", "held");
-    assert_eq!(run(&mut e, "(_)a"), "a", "held for nothing");
+    assert_eq!(run(&mut e, "()aa"), "Aa", "a press is for one letter");
+    assert_eq!(run(&mut e, "()()a"), "a", "and another turns it off");
+    assert_eq!(run(&mut e, "(_a"), "A", "locked while it's still held");
+    assert!(e.typing().unwrap().locked);
+    assert_eq!(run(&mut e, ")aa()a"), "AAa", "until a press");
+    assert_eq!(run(&mut e, "(_)(_)a"), "a", "however long that press is");
+    assert_eq!(run(&mut e, "[]aa[_]aa[]a"), "AaAAa", "the same with a mouse");
+    assert!(!e.click_held());
 }
 
 #[test]
@@ -612,7 +619,7 @@ fn a_mouse_can_do_all_of_it() {
         at += 1000;
         e.clicked(c, ms(at));
     };
-    for c in [Click::Capitals, Click::Key(0, 7), Click::Key(0, 8), Click::Space, Click::Key(1, 6), Click::Key(0, 4), Click::Press, Click::Delete(true), Click::Delete(false)] {
+    for c in [Click::Capitals(true), Click::Capitals(false), Click::Key(0, 7), Click::Key(0, 8), Click::Space, Click::Key(1, 6), Click::Key(0, 4), Click::Press, Click::Delete(true), Click::Delete(false)] {
         click(&mut e, c);
     }
     let sent = e.take();

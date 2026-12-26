@@ -3,7 +3,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use ce_core::{Click, Engine, Hold, Input, Out};
+use ce_core::{Engine, Hold, Input, Out};
 use ce_input::Controllers;
 use ce_platform::{Focus, Output, Quiet};
 
@@ -77,7 +77,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         }
         let mouse = engine.typing().is_some() && ce_platform::mouse_down();
         if engine.click_held() && !mouse {
-            engine.clicked(Click::Delete(false), now);
+            engine.click_ended(now);
         }
         engine.tick(now);
         if engine.pads().next().is_some() {

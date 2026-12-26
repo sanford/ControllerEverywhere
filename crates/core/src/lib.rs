@@ -210,6 +210,8 @@ pub struct Engine {
     held: BTreeMap<Hold, BTreeSet<(PadId, Button)>>,
     repeat: Option<(Hold, Duration)>,
     all_the_way: Option<Duration>,
+    /// A mouse is holding down Capitals on the keyboard.
+    capitals_clicked: bool,
     /// Where the keyboard was told to go: across, then down.
     shoves: Vec<(i8, i8)>,
     last: Duration,
@@ -264,6 +266,7 @@ impl Engine {
     }
 
     pub fn stop_typing(&mut self) {
+        self.capitals_clicked = false;
         if let Some((pad, _)) = self.typing.take() {
             self.release_all();
             if let Some(p) = self.pads.get_mut(&pad) {
@@ -457,10 +460,9 @@ impl Engine {
             Click::Space => keys.space(&mut self.out),
             Click::Enter => keys.enter(&mut self.out),
             Click::Delete(_) => self.erase(MOUSE, now),
-            Click::Capitals => {
-                // However long the click took.
-                keys.shift(true, now);
-                keys.shift(false, now);
+            Click::Capitals(down) => {
+                self.capitals_clicked = down;
+                keys.shift(down, now);
             }
             Click::Along(on) => keys.along(on),
             Click::Jump(row) => keys.jump(row),
@@ -473,9 +475,16 @@ impl Engine {
         }
     }
 
-    /// Whether a mouse is holding Delete down.
+    /// Lets go of whatever a mouse was holding down on the keyboard.
+    pub fn click_ended(&mut self, now: Duration) {
+        for what in [Click::Delete(false), Click::Capitals(false)] {
+            self.clicked(what, now);
+        }
+    }
+
+    /// Whether a mouse is holding something down on the keyboard.
     pub fn click_held(&self) -> bool {
-        self.held.values().any(|by| by.contains(&(MOUSE, Button::West)))
+        self.capitals_clicked || self.held.values().any(|by| by.contains(&(MOUSE, Button::West)))
     }
 
     fn hold(&mut self, what: Hold, pad: PadId, button: Button, now: Duration) {
@@ -542,6 +551,7 @@ impl Engine {
         if let Some((pad, keys)) = &mut self.typing
             && let Some(p) = self.pads.get_mut(pad)
         {
+            keys.shift.tick(now);
             keys.aim(if p.resting { (0.0, 0.0) } else { p.left }, s.dead_zone, now);
             let holding = p.down.contains(&Button::Back) && !p.down.contains(&Button::Start);
             keys.holding(holding, now);

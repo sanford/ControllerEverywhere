@@ -71,7 +71,7 @@ Decided 2026-12-26, after building two others: easy to understand the first time
 - Y opens a strip along the bottom of the screen, or the top while the pointer is down there. The alphabet is in two rows of 13, with numbers and symbols below. Two rows halve the travel of one: 3.4 moves a letter against 6.7, measured on our own docs.
 - One place is lit, and **A takes whatever is lit**. A flick or a d-pad press moves one, holding goes on, and further is faster.
 - Words are in a row above: the word as typed, then up to four that go on from it or fix a slip. Up from the top row goes to the word as typed, whatever it is, and A finishes it. The space comes with the next word, as on a phone, and never before a comma. The bumpers go straight to the suggestions.
-- Pressing the left stick opens it and closes it, as in Controller Companion. The right stick always scrolls, and pressing it is capitals. Y isn't used until buttons can be changed.
+- Pressing the left stick opens it and closes it, as in Controller Companion. The right stick always scrolls, and pressing it turns capitals on for one letter, or off. Holding it is caps lock. Y isn't used until buttons can be changed.
 - It opens at the top, or at the bottom if the text cursor is near the top. Holding View and pushing the right stick moves it between nine places, and dragging it does too. It then opens there until the app is quit. Windows only so far for finding the text cursor.
 - Everything on it can be clicked with a mouse too, without taking focus from what's being typed into. An X to close it shows only while a mouse is over it.
 - **Nothing typed ever changes unless a word is selected**, and then what was typed is offered beside it. X only ever deletes one letter.

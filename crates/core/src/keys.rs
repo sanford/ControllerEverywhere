@@ -33,38 +33,34 @@ pub(crate) enum Latch {
     Locked,
 }
 
-/// A button that works held, tapped for one letter, or tapped twice to lock.
+/// A press turns it on for one letter, or off. Holding locks it.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Shift {
+    /// Since when it's been held, until that has locked it.
     since: Option<Duration>,
-    used: bool,
     latch: Latch,
 }
 
-const A_TAP: Duration = Duration::from_millis(400);
+const A_HOLD: Duration = Duration::from_millis(400);
 
 impl Shift {
-    pub fn input(&mut self, down: bool, now: Duration) {
-        if down {
-            (self.since, self.used) = (Some(now), false);
-        } else if let Some(since) = self.since.take()
-            && !self.used
-            && now.saturating_sub(since) < A_TAP
-        {
-            self.latch = match self.latch {
-                Latch::Off => Latch::Once,
-                Latch::Once => Latch::Locked,
-                Latch::Locked => Latch::Off,
-            };
+    /// `off` if this press only turns off a capital that nobody asked for.
+    fn input(&mut self, down: bool, off: bool, now: Duration) {
+        let locked = self.latch == Latch::Locked;
+        if down && !off {
+            self.latch = if self.latch == Latch::Off { Latch::Once } else { Latch::Off };
+        }
+        // Unlocking and then not letting go in time shouldn't lock it again.
+        self.since = (down && !locked).then_some(now);
+    }
+
+    pub fn tick(&mut self, now: Duration) {
+        if self.since.is_some_and(|since| now.saturating_sub(since) >= A_HOLD) {
+            (self.since, self.latch) = (None, Latch::Locked);
         }
     }
 
-    pub fn on(&self) -> bool {
-        self.since.is_some() || self.latch != Latch::Off
-    }
-
     fn typed(&mut self) {
-        self.used = true;
         if self.latch == Latch::Once {
             self.latch = Latch::Off;
         }
@@ -120,7 +116,8 @@ pub enum Click {
     Enter,
     /// Down, then up.
     Delete(bool),
-    Capitals,
+    /// Down, then up.
+    Capitals(bool),
     Along(bool),
     /// To this row, or back from it.
     Jump(usize),
@@ -302,20 +299,17 @@ impl Keys {
     }
 
     pub fn shift(&mut self, down: bool, now: Duration) {
-        // The first press turns off a capital that nobody asked for.
-        if down && std::mem::take(&mut self.auto) {
-            return;
-        }
-        self.shift.input(down, now);
+        let off = down && std::mem::take(&mut self.auto);
+        self.shift.input(down, off, now);
     }
 
     fn capitals(&self) -> bool {
-        self.shift.on() || self.auto
+        self.shift.latch != Latch::Off || self.auto
     }
 
     /// A lock is for letters, as Caps Lock is.
     fn more(&self) -> bool {
-        self.shift.since.is_some() || self.shift.latch == Latch::Once
+        self.shift.latch == Latch::Once
     }
 
     /// What A does.
