@@ -240,7 +240,7 @@ impl Render for Board {
         }
         let (t, s, light, flash) = (&self.typing, self.scale, self.light, self.flash);
         let faint = |a: f32| rgb(WHITE).alpha(a);
-        let mut root = div().relative().size_full().rounded(px(26.0 * s)).bg(rgb(GLASS).alpha(0.97)).border_1().border_color(faint(0.22)).text_color(rgb(WHITE));
+        let mut root = div().group("keyboard").relative().size_full().rounded(px(26.0 * s)).bg(rgb(GLASS).alpha(0.97)).border_1().border_color(faint(0.22)).text_color(rgb(WHITE));
         if t.chosen.is_none() {
             let (w, h) = ((ACROSS - 8.0 + 6.0 * flash) * s, (DOWN - 4.0 + 6.0 * flash) * s);
             let (x, y) = ((SIDE + ACROSS * (light.0 + 0.5)) * s, (TOP + DOWN * (light.1 + 0.5)) * s);
@@ -285,17 +285,20 @@ impl Render for Board {
         for (i, w) in t.words.iter().enumerate() {
             words = words.child(chip(t.chosen == Some(i + 1)).child(w.clone()));
         }
-        // For a mouse. Not in a circle, or it would look like the X button.
+        // Only while a mouse is over the keyboard. Not in a circle, or it would
+        // look like the X button.
         let close = div()
             .id("close")
             .absolute()
-            .top(px(21.0 * s))
-            .right(px(8.0 * s))
-            .size(px(38.0 * s))
+            .top(px((TOP + (DOWN - 44.0) / 2.0) * s))
+            .right(px((SIDE - 44.0) / 2.0 * s))
+            .size(px(44.0 * s))
+            .invisible()
+            .group_hover("keyboard", |d| d.visible())
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(12.0 * s))
+            .rounded(px(14.0 * s))
             .text_size(px(30.0 * s))
             .line_height(px(30.0 * s))
             .pb(px(4.0 * s))
@@ -307,10 +310,8 @@ impl Render for Board {
                 let mut out = std::io::stdout();
                 let _ = out.write_all(b"x").and_then(|()| out.flush());
             });
-        // The bumpers match, a little outside the letters, and the X has the corner.
-        let edge = 54.0;
         root = root.child(close).child(
-            div().absolute().top(px(14.0 * s)).left(px(edge * s)).w(px((WIDTH - 2.0 * edge) * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB")).child(words).child(shoulder(s, "RB")),
+            div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB")).child(words).child(shoulder(s, "RB")),
         );
         let hint = |name, color, does: &'static str| div().flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does);
         let capitals = if t.locked { "Capitals locked" } else { "Capitals" };
