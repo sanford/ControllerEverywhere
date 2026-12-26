@@ -355,7 +355,7 @@ Known limit to document: software that can create a virtual controller could sti
 
 ## Open decisions
 
-1. The name. Working name since 2026-12-26: Controller Controller.
+1. The name: **Controller Everywhere**, chosen by the user 2026-12-26. Websites, package names and stores looked free that day. Still to do: a trademark check, and registering the websites and GitHub name.
 2. Whether to approach Lounger's author about joining forces.
 3. Who can help test, especially people with motor disabilities. Worth starting now, since Phases 0, 3 and 7 depend on them.
 

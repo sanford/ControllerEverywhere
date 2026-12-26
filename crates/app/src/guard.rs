@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use cc_core::Hold;
+use ce_core::Hold;
 
 /// How often a held button is confirmed, and how long without counts as gone.
 const CONFIRM: Duration = Duration::from_millis(50);
@@ -33,7 +33,7 @@ impl Guard {
         let child = std::env::current_exe().and_then(|exe| {
             let mut c = Command::new(exe);
             c.arg("--guard").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-            cc_platform::detach(&mut c);
+            ce_platform::detach(&mut c);
             c.spawn()
         });
         if let Err(e) = &child {
@@ -59,7 +59,7 @@ impl Guard {
 
 /// The second copy's whole life.
 pub fn run() {
-    watch(std::io::BufReader::new(std::io::stdin()), cc_platform::release);
+    watch(std::io::BufReader::new(std::io::stdin()), ce_platform::release);
 }
 
 fn watch(lines: impl BufRead + Send + 'static, mut release: impl FnMut(Hold)) {

@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
-use cc_core::{Hold, Tap};
+use ce_core::{Hold, Tap};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -311,7 +311,7 @@ impl SingleInstance {
     /// `None` when another copy is running. Freed by the system if this one dies.
     pub fn take() -> Option<Self> {
         use std::os::fd::AsRawFd;
-        let path = std::env::temp_dir().join("controller-controller.lock");
+        let path = std::env::temp_dir().join("controller-everywhere.lock");
         let file = std::fs::File::options().create(true).truncate(false).write(true).open(path).ok()?;
         (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(Self(file))
     }

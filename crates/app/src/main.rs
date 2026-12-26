@@ -1,4 +1,4 @@
-//! Controller Controller: drive your computer with a game controller.
+//! Controller Everywhere: drive your computer with a game controller.
 //!
 //!   --dry-run   print what it would do, and send nothing
 #![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
@@ -13,13 +13,13 @@ use driver::{Ask, Status};
 use tray::{Chosen, Tray};
 
 fn main() {
-    cc_platform::prepare();
+    ce_platform::prepare();
     if std::env::args().any(|a| a == "--guard") {
         return guard::run();
     }
     let dry = std::env::args().any(|a| a == "--dry-run");
-    let Some(_only) = cc_platform::SingleInstance::take() else {
-        eprintln!("Controller Controller is already running.");
+    let Some(_only) = ce_platform::SingleInstance::take() else {
+        eprintln!("Controller Everywhere is already running.");
         return;
     };
     let app = gpui_platform::application();
@@ -27,7 +27,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let app = app.with_windowing(gpui::WindowingRequest::Headless);
     app.run(move |cx| {
-        cc_platform::stay_responsive();
+        ce_platform::stay_responsive();
         let (ask, asks) = channel();
         let (tell, told) = async_channel::unbounded::<Option<Status>>();
         let ended = tell.clone();

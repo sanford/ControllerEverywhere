@@ -636,23 +636,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "cc-core"
+name = "ce-core"
 version = "0.1.0"
 
 [[package]]
-name = "cc-input"
+name = "ce-input"
 version = "0.1.0"
 dependencies = [
- "cc-core",
+ "ce-core",
  "nusb",
  "sdl3-sys",
 ]
 
 [[package]]
-name = "cc-platform"
+name = "ce-platform"
 version = "0.1.0"
 dependencies = [
- "cc-core",
+ "ce-core",
  "libc",
  "windows-sys 0.61.2",
 ]
@@ -749,13 +749,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
-name = "controller-controller"
+name = "controller-everywhere"
 version = "0.1.0"
 dependencies = [
  "async-channel",
- "cc-core",
- "cc-input",
- "cc-platform",
+ "ce-core",
+ "ce-input",
+ "ce-platform",
  "gpui",
  "gpui_platform",
  "tray-icon",

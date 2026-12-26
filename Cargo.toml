@@ -11,9 +11,9 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
-cc-core = { path = "crates/core" }
-cc-input = { path = "crates/input" }
-cc-platform = { path = "crates/platform" }
+ce-core = { path = "crates/core" }
+ce-input = { path = "crates/input" }
+ce-platform = { path = "crates/platform" }
 
 [profile.dev]
 debug = "line-tables-only"

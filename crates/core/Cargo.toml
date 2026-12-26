@@ -1,5 +1,5 @@
 [package]
-name = "cc-core"
+name = "ce-core"
 description = "What each controller input does. Knows no operating system and no clock."
 version.workspace = true
 edition.workspace = true

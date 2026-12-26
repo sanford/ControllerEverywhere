@@ -64,8 +64,8 @@ fn says(s: &Status) -> String {
 impl Tray {
     /// On the main thread, once the app is running.
     pub fn new(chosen: impl Fn(Chosen) + Send + Sync + 'static) -> Result<Self, String> {
-        let s = Status { allowed: true, light_taskbar: cc_platform::light_taskbar(), ..Default::default() };
-        let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit Controller Controller", true, None));
+        let s = Status { allowed: true, light_taskbar: ce_platform::light_taskbar(), ..Default::default() };
+        let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit Controller Everywhere", true, None));
         let hint = MenuItem::new("Back + Start pauses and resumes", false, None);
         let menu = Menu::new();
         menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
@@ -77,7 +77,7 @@ impl Tray {
                 chosen(Chosen::Quit);
             }
         }));
-        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(picture(&s)).with_icon_as_template(true).with_tooltip("Controller Controller").build().map_err(|e| e.to_string())?;
+        let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(picture(&s)).with_icon_as_template(true).with_tooltip("Controller Everywhere").build().map_err(|e| e.to_string())?;
         Ok(Self { icon, line, pause })
     }
 
@@ -86,7 +86,7 @@ impl Tray {
         self.line.set_text(&says);
         self.pause.set_text(if s.paused { "Resume" } else { "Pause" });
         // Windows cuts a longer one off at 127.
-        let tip: String = format!("Controller Controller\n{says}").chars().take(120).collect();
+        let tip: String = format!("Controller Everywhere\n{says}").chars().take(120).collect();
         let _ = self.icon.set_tooltip(Some(tip));
         let _ = self.icon.set_icon_with_as_template(Some(picture(s)), cfg!(target_os = "macos"));
     }

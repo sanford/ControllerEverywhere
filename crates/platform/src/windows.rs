@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use cc_core::{Hold, Tap};
+use ce_core::{Hold, Tap};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -188,7 +188,7 @@ pub struct SingleInstance(HANDLE);
 impl SingleInstance {
     /// `None` when another copy is running. Freed by the system if this one dies.
     pub fn take() -> Option<Self> {
-        let name = wide("Local\\ControllerController");
+        let name = wide("Local\\ControllerEverywhere");
         // SAFETY: a name that ends in zero; the handle is kept or closed.
         unsafe {
             let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());

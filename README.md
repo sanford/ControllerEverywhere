@@ -1,8 +1,8 @@
-# Controller Controller
+# Controller Everywhere
 
-Drive your computer with a game controller. For the couch, and for anyone who finds a mouse and keyboard hard to use.
+Use your whole computer with a game controller. From the couch, or because it's easier on your hands.
 
-A working name, and early days: it moves the pointer, clicks, scrolls and sends a few keys on macOS and Windows. On-screen typing is next. The plan is in [docs/PLAN.md](docs/PLAN.md).
+Early days: it moves the pointer, clicks, scrolls and sends a few keys on macOS and Windows. On-screen typing is next. The plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Controls
 
@@ -27,8 +27,8 @@ It doesn't notice games yet, so pause it before playing.
 
 ## Running it
 
-- **macOS:** `scripts/bundle-mac.sh`, then open `target/bundle/Controller Controller.app` and allow it under Accessibility.
-- **Windows:** `cargo build --release`, then run `target\release\controller-controller.exe`. It needs the Visual Studio C++ tools and CMake.
+- **macOS:** `scripts/bundle-mac.sh`, then open `target/bundle/Controller Everywhere.app` and allow it under Accessibility.
+- **Windows:** `cargo build --release`, then run `target\release\controller-everywhere.exe`. It needs the Visual Studio C++ tools and CMake.
 - `--dry-run` prints what it would do and sends nothing.
 
 If the app crashes or hangs with something held down, a small second process lets go of it.

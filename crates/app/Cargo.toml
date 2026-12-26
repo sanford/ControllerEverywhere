@@ -1,5 +1,5 @@
 [package]
-name = "controller-controller"
+name = "controller-everywhere"
 description = "Drive your computer with a game controller."
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cc-core.workspace = true
-cc-input.workspace = true
-cc-platform.workspace = true
+ce-core.workspace = true
+ce-input.workspace = true
+ce-platform.workspace = true
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 async-channel = "2"

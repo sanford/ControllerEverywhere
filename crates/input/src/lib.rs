@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char};
 use std::marker::PhantomData;
 
-use cc_core::{Axis, Button, Input, PadId};
+use ce_core::{Axis, Button, Input, PadId};
 use sdl3_sys::everything::*;
 
 pub struct Controllers {
