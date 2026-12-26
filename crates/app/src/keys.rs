@@ -276,6 +276,8 @@ const GLASS: u32 = 0x17191e;
 const CORAL: u32 = 0xFF6B4A;
 const GRAY: u32 = 0x3a3f49;
 const WHITE: u32 = 0xffffff;
+/// For the names of buttons, which matter less than what they do.
+const QUIET: (u32, u32) = (0x2b2f37, 0xa9afba);
 
 /// Its window, and where that is.
 #[derive(Clone, Copy)]
@@ -405,7 +407,11 @@ fn clicks(what: Click) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
 /// A button's name on an Xbox controller, in its color.
 fn button(s: f32, name: &'static str, (back, front): (u32, u32)) -> Div {
     let d = px(24.0 * s);
-    div().h(d).min_w(d).when(name.len() > 1, |b| b.px(px(9.0 * s))).rounded_full().flex().flex_none().items_center().justify_center().text_size(px(14.0 * s)).font_weight(FontWeight::BOLD).bg(rgb(back)).text_color(rgb(front)).child(name)
+    let b = div().h(d).min_w(d).flex().flex_none().items_center().justify_center().bg(rgb(back)).text_color(rgb(front)).child(name);
+    match name.len() {
+        1 => b.rounded_full().text_size(px(14.0 * s)).font_weight(FontWeight::BOLD),
+        _ => b.h(px(20.0 * s)).px(px(8.0 * s)).rounded(px(5.0 * s)).text_size(px(12.0 * s)).font_weight(FontWeight::SEMIBOLD),
+    }
 }
 
 /// A bumper or trigger, shaped like one and quieter than what can be typed.
@@ -427,10 +433,10 @@ fn shoulder(s: f32, name: &'static str, does: Click) -> impl IntoElement {
         .rounded_tr(right)
         .rounded_bl(square)
         .rounded_br(square)
-        .bg(rgb(0x2b2f37))
+        .bg(rgb(QUIET.0))
         .text_size(px(12.0 * s))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(0xa9afba))
+        .text_color(rgb(QUIET.1))
         .child(name)
         .id(name)
         .hover(|d| d.bg(rgb(GRAY)).text_color(rgb(WHITE)))
@@ -524,7 +530,7 @@ impl Render for Board {
             div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB", Click::Along(false))).child(words).child(shoulder(s, "RB", Click::Along(true))),
         );
         let hint = |name, color, does: &'static str| {
-            div().id(does).h(px(36.0 * s)).px(px(10.0 * s)).rounded(px(12.0 * s)).hover(|d| d.bg(faint(0.14)).text_color(rgb(WHITE))).flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(does)
+            div().id(does).h(px(36.0 * s)).px(px(10.0 * s)).rounded(px(12.0 * s)).hover(|d| d.bg(faint(0.14)).text_color(rgb(WHITE))).flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(div().font_weight(FontWeight::MEDIUM).child(does))
         };
         let press = |d: Stateful<Div>, click| d.on_mouse_down(MouseButton::Left, clicks(click));
         if t.moving {
@@ -540,10 +546,10 @@ impl Render for Board {
                 press(hint("X", (0x2f7de1, WHITE), "Delete"), Click::Delete(true)),
                 press(hint("Y", (0xf6b91a, GLASS), "Space"), Click::Space),
                 hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Back))),
-                press(hint("Press right stick", if t.capitals { (CORAL, GLASS) } else { (GRAY, WHITE) }, capitals), Click::Capitals(true)),
-                press(hint("Menu", (GRAY, WHITE), "Enter"), Click::Enter),
+                press(hint("Right stick", QUIET, capitals).when(t.capitals, |d| d.text_color(rgb(CORAL))), Click::Capitals(true)),
+                press(hint("Menu", QUIET, "Enter"), Click::Enter),
                 // A mouse can drag it too, but this is one click.
-                hint("Hold View", (GRAY, WHITE), "Move").on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                hint("View", QUIET, "Hold to move").on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                     cx.stop_propagation();
                     let to = Spot(spot.0, if spot.1 == 0 { 2 } else { 0 });
                     me.go_to(to, cx);
