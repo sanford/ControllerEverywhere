@@ -7,8 +7,8 @@
 
 mod driver;
 mod guard;
-mod petals;
 mod settings;
+mod spiral;
 mod store;
 mod tray;
 
@@ -36,8 +36,8 @@ fn main() {
     if std::env::args().any(|a| a == "--guard") {
         return guard::run();
     }
-    if std::env::args().any(|a| a == "--petals") {
-        return petals::run();
+    if std::env::args().any(|a| a == "--spiral") {
+        return spiral::run();
     }
     if std::env::args().any(|a| a == "--settings") {
         return settings::run();

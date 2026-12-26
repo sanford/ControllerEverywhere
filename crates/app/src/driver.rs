@@ -8,7 +8,7 @@ use ce_input::Controllers;
 use ce_platform::{Output, Quiet};
 
 use crate::guard::Guard;
-use crate::petals::Petals;
+use crate::spiral::Spiral;
 use crate::store::{self, Watch};
 
 /// What the menu bar icon shows.
@@ -33,7 +33,7 @@ const NO_PAD: Duration = Duration::from_millis(50);
 pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     let mut guard = Guard::start(dry);
     let quiet = Quiet::start();
-    let mut petals = Petals::default();
+    let mut spiral = Spiral::default();
     let mut pads = match Controllers::new() {
         Ok(c) => c,
         Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
@@ -72,10 +72,10 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         });
         engine.tick(now);
         if engine.pads().next().is_some() {
-            petals.ready();
+            spiral.ready();
         }
-        if !petals.show(engine.typing()) {
-            // Nobody can type with petals they can't see.
+        if !spiral.show(engine.typing()) {
+            // Nobody can type with a spiral they can't see.
             engine.stop_typing();
         }
         // Told of a press before it's sent, and of a release after, so dying

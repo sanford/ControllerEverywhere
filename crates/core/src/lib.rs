@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use dpad::Dpad;
 use trigger::Trigger;
-use typing::Petals;
-pub use typing::{Typing, letter};
+use typing::Spiral;
+pub use typing::{NUMBERS, PLACES, SYMBOLS, TURN, Typing, letter};
 
 pub type PadId = u32;
 
@@ -167,7 +167,7 @@ fn does(b: Button) -> Does {
         Button::RightShoulder => Does::Tap(Tap::Forward),
         Button::Back => Does::TapOnRelease(Tap::Escape),
         Button::Start => Does::TapOnRelease(Tap::Launcher),
-        // North opens the petals. The left trigger slows the pointer.
+        // North opens the spiral. The left trigger slows the pointer.
         _ => Does::Nothing,
     }
 }
@@ -183,7 +183,7 @@ struct Pad {
     down: BTreeSet<Button>,
     /// Back and Start, once they've paused or resumed: letting go does nothing.
     spent: BTreeSet<Button>,
-    /// Was at a petal as they closed: the pointer waits for the stick to rest.
+    /// Was typing: the pointer and scrolling wait for the sticks to rest.
     resting: bool,
 }
 
@@ -193,7 +193,7 @@ pub struct Engine {
     pads: BTreeMap<PadId, Pad>,
     paused: bool,
     /// The controller that's typing. Any others carry on as usual.
-    typing: Option<(PadId, Petals)>,
+    typing: Option<(PadId, Spiral)>,
     /// What's held, and by which buttons. Let go once the last one is.
     held: BTreeMap<Hold, BTreeSet<(PadId, Button)>>,
     repeat: Option<(Hold, Duration)>,
@@ -229,10 +229,9 @@ impl Engine {
         self.held.keys().copied()
     }
 
-    /// What to show of the petals, while they're open.
+    /// What to show of the spiral, while it's open.
     pub fn typing(&self) -> Option<Typing> {
-        let (pad, petals) = self.typing.as_ref()?;
-        Some(petals.show(self.pads.get(pad)?.left))
+        self.typing.as_ref().map(|(_, spiral)| spiral.show())
     }
 
     pub fn stop_typing(&mut self) {
@@ -299,10 +298,10 @@ impl Engine {
                     Axis::RightY => p.right.1 = value,
                     Axis::LeftTrigger => {
                         let turned = p.slow.input(value);
-                        if let (Some(down), Some((by, petals))) = (turned, &mut self.typing)
+                        if let (Some(true), Some((by, spiral))) = (turned, &mut self.typing)
                             && *by == pad
                         {
-                            petals.symbols.input(down, now);
+                            spiral.jump(NUMBERS);
                         }
                     }
                     Axis::RightTrigger => {
@@ -350,17 +349,21 @@ impl Engine {
         if self.paused || spent {
             return;
         }
-        if let Some((by, petals)) = &mut self.typing
+        if let Some((by, spiral)) = &mut self.typing
             && *by == pad
         {
-            let typed = typing::slot(button).filter(|_| down).and_then(|s| petals.press(s));
             match button {
-                _ if typed.is_some() => self.out.extend(typed.map(Out::Type)),
-                Button::RightTrigger => petals.capitals.input(down, now),
-                Button::South | Button::RightShoulder if down => self.out.push(Out::Type(' ')),
-                Button::West | Button::LeftShoulder if down => self.hold(Hold::Backspace, pad, button, now),
-                Button::North | Button::East if down => self.stop_typing(),
-                Button::Up | Button::Down | Button::Left | Button::Right | Button::Back => self.usual(pad, button, down, now),
+                // Either stick's own press as well, for one hand.
+                Button::South | Button::LeftStick | Button::RightStick if down => self.out.push(Out::Type(spiral.press())),
+                Button::North if down => self.out.push(Out::Type(' ')),
+                Button::West if down => self.hold(Hold::Backspace, pad, button, now),
+                Button::East if down => self.stop_typing(),
+                Button::RightTrigger if down => spiral.jump(SYMBOLS),
+                Button::LeftShoulder | Button::RightShoulder => spiral.capitals.input(down, now),
+                Button::Up | Button::Left if down => spiral.step(-1, now + self.settings.repeat_after),
+                Button::Down | Button::Right if down => spiral.step(1, now + self.settings.repeat_after),
+                Button::Up | Button::Down | Button::Left | Button::Right => spiral.stop(),
+                Button::Back => self.usual(pad, button, down, now),
                 Button::Start if !down => self.out.push(Out::Tap(Tap::Enter)),
                 _ => {}
             }
@@ -368,7 +371,7 @@ impl Engine {
             // Not another's, who is in the middle of a word.
             if self.typing.is_none() {
                 self.release_all();
-                self.typing = Some((pad, Petals::default()));
+                self.typing = Some((pad, Spiral::default()));
             }
         } else {
             self.usual(pad, button, down, now);
@@ -429,12 +432,14 @@ impl Engine {
         }
         let s = &self.settings;
         for p in self.pads.values_mut() {
-            p.resting &= p.left.0.hypot(p.left.1) > s.dead_zone;
+            p.resting &= p.left.0.hypot(p.left.1).max(p.right.0.hypot(p.right.1)) > s.dead_zone;
         }
-        if let Some((pad, petals)) = &mut self.typing
+        if let Some((pad, spiral)) = &mut self.typing
             && let Some(p) = self.pads.get(pad)
         {
-            petals.aim(p.left, s.dead_zone, now);
+            spiral.tick(now, s.repeat_every * 2);
+            let far = |v: (f32, f32)| v.0.hypot(v.1);
+            spiral.aim(if far(p.right) > far(p.left) { p.right } else { p.left }, s.dead_zone);
         }
         let typing = self.typing.as_ref().map(|t| t.0);
         // With several controllers, the stick pushed furthest is the one meant.
@@ -442,7 +447,7 @@ impl Engine {
             self.pads.iter().map(|(id, p)| (tilt(of(*id, p), s.dead_zone), p.slow.amount())).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
         };
         let ((x, y, t), slow) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.left });
-        let ((sx, sy, st), _) = most(&|_, p| p.right);
+        let ((sx, sy, st), _) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.right });
         if t > 0.0 {
             // Fine near the middle, quick at the edge, quicker if it stays there.
             let since = if t > 0.95 && slow == 0.0 { Some(*self.all_the_way.get_or_insert(now)) } else { None };

@@ -1,4 +1,4 @@
-//! The petals you type with: a second copy of this program, which only draws.
+//! The spiral you type with: a second copy of this program, which only draws.
 //!
 //! It never takes focus and clicks go through it. The app starts it once there's
 //! a controller, so it opens at once, and tells it what to show a line at a time.
@@ -9,7 +9,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-use ce_core::{Typing, letter};
+use ce_core::{NUMBERS, PLACES, SYMBOLS, TURN, Typing, letter};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// The newest line for the other copy. A thread writes it, so that one being
@@ -31,13 +32,13 @@ impl Line {
 
 /// The app's side.
 #[derive(Default)]
-pub struct Petals {
+pub struct Spiral {
     child: Option<(Child, Arc<Line>)>,
     tried: Option<Instant>,
     shown: Option<Typing>,
 }
 
-impl Petals {
+impl Spiral {
     /// Starts the other copy if it isn't there, at most every few seconds.
     pub fn ready(&mut self) {
         if self.child.is_some() || self.tried.is_some_and(|t| t.elapsed().as_secs() < 3) {
@@ -46,13 +47,13 @@ impl Petals {
         self.tried = Some(Instant::now());
         let child = std::env::current_exe().and_then(|exe| {
             let mut c = Command::new(exe);
-            c.arg("--petals").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            c.arg("--spiral").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
             ce_platform::detach(&mut c);
             c.spawn()
         });
         let mut child = match child {
             Ok(c) => c,
-            Err(e) => return eprintln!("no petals: {e}"),
+            Err(e) => return eprintln!("no spiral: {e}"),
         };
         let Some(mut pipe) = child.stdin.take() else { return };
         let line = Arc::new(Line::default());
@@ -74,7 +75,7 @@ impl Petals {
         self.child = Some((child, line));
     }
 
-    /// Whether they can be seen, if they're wanted.
+    /// Whether it can be seen, if it's wanted.
     pub fn show(&mut self, typing: Option<Typing>) -> bool {
         if let Some((child, _)) = &mut self.child
             && !matches!(child.try_wait(), Ok(None))
@@ -93,7 +94,7 @@ impl Petals {
     }
 }
 
-impl Drop for Petals {
+impl Drop for Spiral {
     fn drop(&mut self) {
         if let Some((_, line)) = &self.child {
             line.set(|n| n.1 = true);
@@ -102,35 +103,35 @@ impl Drop for Petals {
 }
 
 fn to_line(t: Typing) -> String {
-    let yes = |b: bool| b as u8;
-    format!("{} {} {} {} {} {} {} {} {}", t.stick.0, t.stick.1, t.petal.unwrap_or(8), yes(t.capitals), yes(t.symbols), yes(t.locked), t.typed, t.last.0, t.last.1)
+    format!("{} {} {} {}", t.place, t.capitals as u8, t.locked as u8, t.typed)
 }
 
 fn from_line(line: &str) -> Option<Typing> {
-    let n: Vec<f32> = line.split_whitespace().map(|w| w.parse().ok()).collect::<Option<_>>()?;
-    let &[x, y, petal, capitals, symbols, locked, typed, p, s] = &n[..] else { return None };
-    Some(Typing { stick: (x, y), petal: Some(petal as usize).filter(|p| *p < 8), capitals: capitals != 0.0, symbols: symbols != 0.0, locked: locked != 0.0, typed: typed as u32, last: (p as usize, s as usize) })
+    let n: Vec<u32> = line.split_whitespace().map(|w| w.parse().ok()).collect::<Option<_>>()?;
+    let &[place, capitals, locked, typed] = &n[..] else { return None };
+    Some(Typing { place: place as usize % PLACES, capitals: capitals != 0, locked: locked != 0, typed })
 }
 
 /// On a screen 1080 high.
-pub const WIDTH: f32 = 500.0;
-pub const HEIGHT: f32 = 552.0;
-const INNER: f32 = 84.0;
-const OUTER: f32 = 246.0;
-/// Between the pointer and the petals, so what's being typed into shows.
+pub const WIDTH: f32 = 624.0;
+pub const HEIGHT: f32 = 710.0;
+/// Where the spiral starts, and how much further out a turn takes it.
+const START: f32 = 98.0;
+const WIDER: f32 = 47.0;
+/// Between the pointer and the spiral, so what's being typed into shows.
 const GAP: f32 = 36.0;
 
 const GLASS: u32 = 0x17191e;
 const CORAL: u32 = 0xFF6B4A;
-/// The face buttons, left, top, right and bottom, in Xbox's colors.
-const FACE: [(u32, u32); 4] = [(0x2f7de1, 0xffffff), (0xf6b91a, 0x17191e), (0xd93a3a, 0xffffff), (0x2f9e44, 0xffffff)];
-const AROUND: [(f32, f32); 4] = [(-1.0, 0.0), (0.0, -1.0), (1.0, 0.0), (0.0, 1.0)];
+/// The numbers' part of the spiral, and the symbols'.
+const BLUE: u32 = 0x27496f;
+const PURPLE: u32 = 0x3f3155;
 
 pub struct Wheel {
     pub typing: Typing,
     pub scale: f32,
-    /// 0 to 1 for each petal, easing towards the chosen one.
-    pub lift: [f32; 8],
+    /// Where the light is, easing along the spiral to the letter.
+    pub glow: f32,
     /// 1 as a letter is typed, fading.
     pub flash: f32,
     last: Instant,
@@ -138,7 +139,7 @@ pub struct Wheel {
 
 impl Wheel {
     pub fn new(typing: Typing, scale: f32) -> Self {
-        Self { typing, scale, lift: [0.0; 8], flash: 0.0, last: Instant::now() }
+        Self { typing, scale, glow: typing.place as f32, flash: 0.0, last: Instant::now() }
     }
 
     fn set(&mut self, typing: Typing) {
@@ -152,60 +153,34 @@ impl Wheel {
     fn ease(&mut self, still: bool) -> bool {
         let step = self.last.elapsed().as_secs_f32().min(0.05);
         self.last = Instant::now();
-        let ease = if still { 1.0 } else { 1.0 - (-step * 24.0).exp() };
-        self.flash = if self.flash < 0.01 { 0.0 } else { self.flash * (1.0 - step * 9.0).max(0.0) };
-        let mut moving = self.flash > 0.0;
-        for (i, l) in self.lift.iter_mut().enumerate() {
-            let to = if self.typing.petal == Some(i) { 1.0 } else { 0.0 };
-            *l += (to - *l) * ease;
-            if (to - *l).abs() < 0.005 {
-                *l = to;
-            }
-            moving |= *l != to;
+        self.flash = (self.flash - step * 7.0).max(0.0);
+        let (to, all) = (self.typing.place as f32, PLACES as f32);
+        let left = (to - self.glow + all / 2.0).rem_euclid(all) - all / 2.0;
+        // From the last to the first it would cross everything, so it jumps.
+        if still || left.abs() < 0.01 || (to - self.glow).abs() > all / 2.0 {
+            self.glow = to;
+        } else {
+            self.glow += left * (1.0 - (-step * 30.0).exp());
         }
-        moving
+        self.glow != to || self.flash > 0.0
     }
 }
 
-fn at(c: Point<Pixels>, r: f32, a: f32) -> Point<Pixels> {
-    point(c.x + px(r * a.cos()), c.y + px(r * a.sin()))
+/// A place on the spiral, from its middle.
+fn on_spiral(place: f32) -> (f32, f32) {
+    let (a, r) = (place / TURN as f32 * TAU - PI / 2.0, START + WIDER * place / TURN as f32);
+    (r * a.cos(), r * a.sin())
 }
 
-fn angle(petal: usize) -> f32 {
-    petal as f32 * TAU / 8.0 - PI / 2.0
+fn label(x: f32, y: f32, d: f32, text: impl Into<SharedString>, size: f32) -> Div {
+    div().absolute().left(px(x - d / 2.0)).top(px(y - d / 2.0)).size(px(d)).flex().items_center().justify_center().text_size(px(size)).line_height(px(size * 1.2)).child(text.into())
 }
 
-fn petal(c: Point<Pixels>, i: usize, inner: f32, outer: f32) -> Option<gpui_kit::Path> {
-    // The same gap all the way along.
-    let edge = |r: f32| TAU / 16.0 - 3.0 / r;
-    let mid = angle(i);
-    let mut b = PathBuilder::fill();
-    b.move_to(at(c, outer, mid - edge(outer)));
-    b.arc_to(point(px(outer), px(outer)), px(0.), false, true, at(c, outer, mid + edge(outer)));
-    b.line_to(at(c, inner, mid + edge(inner)));
-    b.arc_to(point(px(inner), px(inner)), px(0.), false, false, at(c, inner, mid - edge(inner)));
-    b.close();
-    b.build().ok()
-}
-
-/// A letter, on its button's color as far as `lit`.
-fn key(x: f32, y: f32, s: f32, text: impl Into<SharedString>, size: f32, slot: usize, lit: f32) -> Div {
-    let d = 36.0 * s;
-    let (back, front) = FACE[slot];
-    div()
-        .absolute()
-        .left(px(x - d / 2.0))
-        .top(px(y - d / 2.0))
-        .size(px(d))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(size * s))
-        .font_weight(FontWeight::SEMIBOLD)
-        .bg(rgb(back).alpha(lit))
-        .text_color(if lit > 0.5 { rgb(front) } else { rgb(0xffffff) })
-        .child(text.into())
+/// A button by its place and color on an Xbox controller, and what it does.
+fn hint(s: f32, name: &'static str, (back, front): (u32, u32), does: &'static str) -> Div {
+    let button = div().font_weight(FontWeight::BOLD);
+    let button = button.h(px(22.0 * s)).min_w(px(22.0 * s)).when(name.len() > 1, |b| b.px(px(8.0 * s))).rounded_full().flex().items_center().justify_center().text_size(px(13.0 * s)).bg(rgb(back)).text_color(rgb(front));
+    div().flex().items_center().gap(px(6.0 * s)).child(button.child(name)).child(div().text_color(rgb(0xd5d8de)).child(does))
 }
 
 impl Render for Wheel {
@@ -213,74 +188,75 @@ impl Render for Wheel {
         if self.ease(cx.reduce_motion()) {
             window.request_animation_frame();
         }
-        let (t, s, lift, flash) = (self.typing, self.scale, self.lift, self.flash);
-        let c = (WIDTH / 2.0 * s, WIDTH / 2.0 * s);
-        let mut root = div().size_full().relative().child(
+        let (t, s, glow, flash) = (self.typing, self.scale, self.glow, self.flash);
+        let c = WIDTH / 2.0 * s;
+        let mut root = div().size_full().relative().text_color(rgb(0xffffff)).child(
             canvas(
                 |_, _, _| {},
                 move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
-                    let c = point(bounds.origin.x + px(c.0), bounds.origin.y + px(c.1));
-                    for (i, l) in lift.iter().enumerate() {
-                        let outer = (OUTER - 10.0 + 8.0 * l) * s;
-                        // A faint edge, to show on a dark window too.
-                        if let Some(p) = petal(c, i, (INNER - 1.5) * s, outer + 1.5) {
-                            window.paint_path(p, rgb(0xffffff).alpha(0.22));
+                    let at = |(x, y): (f32, f32)| point(bounds.origin.x + px(c + x * s), bounds.origin.y + px(c + y * s));
+                    let round = |r: f32, p: (f32, f32), color: Rgba| {
+                        let (p, r) = (at(p), px(r * s));
+                        fill(Bounds { origin: point(p.x - r, p.y - r), size: size(r * 2.0, r * 2.0) }, color).corner_radii(r)
+                    };
+                    let edge = WIDTH / 2.0 - 1.0;
+                    // A faint edge, to show on a dark window too.
+                    window.paint_quad(round(edge, (0.0, 0.0), rgb(0xffffff).alpha(0.22)));
+                    window.paint_quad(round(edge - 1.5, (0.0, 0.0), rgb(GLASS)));
+                    // The track the letters are on.
+                    // Letters, numbers and symbols each in a shade of their own.
+                    for (from, to, shade) in [(0, NUMBERS, 0x343841), (NUMBERS, SYMBOLS, BLUE), (SYMBOLS, PLACES, PURPLE)] {
+                        let mut track = PathBuilder::stroke(px(38.0 * s));
+                        let (from, to) = (from * 6, to * 6);
+                        for i in from..=to {
+                            let p = at(on_spiral((i as f32 - 3.0) / 6.0));
+                            if i == from { track.move_to(p) } else { track.line_to(p) }
                         }
-                        if let Some(p) = petal(c, i, INNER * s, outer) {
-                            window.paint_path(p, rgb(GLASS).alpha(0.94));
-                        }
-                        if *l > 0.01
-                            && let Some(p) = petal(c, i, INNER * s, outer)
-                        {
-                            window.paint_path(p, rgb(0xffffff).alpha(0.16 * l));
+                        if let Ok(track) = track.build() {
+                            window.paint_path(track, rgb(shade));
                         }
                     }
-                    let round = |r: f32, at: Point<Pixels>, color: Rgba| fill(Bounds { origin: point(at.x - px(r), at.y - px(r)), size: size(px(r * 2.0), px(r * 2.0)) }, color).corner_radii(px(r));
-                    window.paint_quad(round((INNER - 8.0) * s, c, rgb(GLASS).alpha(0.94)));
-                    // Where the stick points.
-                    let (x, y) = t.stick;
-                    let far = x.hypot(y);
-                    if far > 0.12 {
-                        let r = (INNER - 17.0) * s * far.min(1.0) / far;
-                        window.paint_quad(round(6.0 * s, point(c.x + px(x * r), c.y + px(y * r)), rgb(CORAL)));
-                    }
+                    window.paint_quad(round(22.0 + 4.0 * flash, on_spiral(glow), rgb(CORAL)));
                 },
             )
             .absolute()
             .size_full(),
         );
-        for (i, l) in lift.iter().enumerate() {
-            let a = angle(i);
-            let r = (INNER + OUTER) / 2.0 + 6.0 + 4.0 * l;
-            let spread = 27.0 + 5.0 * l;
-            for (slot, (dx, dy)) in AROUND.iter().enumerate() {
-                let hit = if t.last == (i, slot) { flash } else { 0.0 };
-                let (x, y) = (c.0 + (r * a.cos() + dx * spread) * s, c.1 + (r * a.sin() + dy * spread) * s);
-                root = root.child(key(x, y, s, letter(i, slot, t.capitals, t.symbols).to_string(), 23.0 + 3.0 * l + 6.0 * hit, slot, *l));
-            }
+        for i in 0..PLACES {
+            let (x, y) = on_spiral(i as f32);
+            // Swells as the light comes near.
+            let near = (1.0 - (i as f32 - glow).abs()).max(0.0);
+            let l = label(c + x * s, c + y * s, 44.0 * s, letter(i, t.capitals).to_string(), (21.0 + 7.0 * near) * s);
+            root = root.child(l.font_weight(FontWeight::SEMIBOLD).text_color(if near > 0.5 { rgb(GLASS) } else { rgb(0xffffff) }));
         }
-        // With the stick at rest the same buttons do these.
-        if t.petal.is_none() {
-            for (slot, says) in ["⌫", "×", "×", "␣"].into_iter().enumerate() {
-                let (dx, dy) = AROUND[slot];
-                root = root.child(key(c.0 + dx * 34.0 * s, c.1 + dy * 34.0 * s, s, says, 19.0, slot, 1.0));
-            }
+        let layer = t.capitals.then_some(if t.locked { "Capitals locked" } else { "Capitals" });
+        // Large in the middle, to read from the couch.
+        root = root.child(label(c, c - if layer.is_some() { 8.0 * s } else { 0.0 }, 130.0 * s, letter(t.place, t.capitals).to_string(), (66.0 + 8.0 * flash) * s).font_weight(FontWeight::BOLD));
+        if let Some(l) = layer {
+            root = root.child(label(c, c + 44.0 * s, 130.0 * s, l, 13.0 * s).text_color(rgb(CORAL)).font_weight(FontWeight::BOLD));
         }
-        let layer = match (t.symbols, t.capitals, t.locked) {
-            (true, _, true) => Some("Symbols locked"),
-            (_, true, true) => Some("Capitals locked"),
-            (true, _, _) => Some("Symbols"),
-            (_, true, _) => Some("Capitals"),
-            _ => None,
-        };
-        let says = |key: &'static str, does: &'static str| div().flex().gap(px(5.0 * s)).child(div().font_weight(FontWeight::BOLD).child(key)).child(div().text_color(rgb(0xc9ccd3)).child(does));
-        let line = match layer {
-            Some(l) => div().font_weight(FontWeight::BOLD).text_color(rgb(CORAL)).child(l),
-            None => div().flex().gap(px(16.0 * s)).children([says("LB", "Delete"), says("RB", "Space"), says("LT", "123"), says("RT", "ABC"), says("Menu", "Enter")]),
-        };
+        let row = |hints: [Div; 4]| div().flex().justify_center().gap(px(22.0 * s)).children(hints);
         root.child(
             div().absolute().bottom_0().w_full().flex().justify_center().child(
-                div().px(px(16.0 * s)).py(px(7.0 * s)).rounded_full().bg(rgb(GLASS).alpha(0.94)).border_1().border_color(rgb(0xffffff).alpha(0.22)).text_size(px(15.0 * s)).text_color(rgb(0xffffff)).child(line),
+                div()
+                    .h(px(76.0 * s))
+                    .px(px(24.0 * s))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(7.0 * s))
+                    .rounded(px(22.0 * s))
+                    .bg(rgb(GLASS))
+                    .border_1()
+                    .border_color(rgb(0xffffff).alpha(0.22))
+                    .text_size(px(16.0 * s))
+                    .child(row([
+                        hint(s, "A", (0x2f9e44, 0xffffff), "Type"),
+                        hint(s, "X", (0x2f7de1, 0xffffff), "Delete"),
+                        hint(s, "Y", (0xf6b91a, 0x17191e), "Space"),
+                        hint(s, "B", (0xd93a3a, 0xffffff), "Close"),
+                    ]))
+                    .child(row([hint(s, "LT", (BLUE, 0xffffff), "Numbers"), hint(s, "RT", (PURPLE, 0xffffff), "Symbols"), hint(s, "LB", (0x343841, 0xffffff), "Capitals"), hint(s, "Menu", (0x343841, 0xffffff), "Enter")])),
             ),
         )
     }
@@ -393,15 +369,15 @@ mod tests {
 
     #[test]
     fn what_to_show_survives_the_pipe() {
-        for petal in [None, Some(0), Some(7)] {
-            let t = Typing { stick: (-0.123, 1.0), petal, capitals: true, symbols: false, locked: true, typed: 12, last: (7, 3) };
+        for place in [0, 67] {
+            let t = Typing { place, capitals: true, locked: true, typed: 12 };
             assert_eq!(from_line(&to_line(t)), Some(t));
         }
         assert_eq!(from_line("-"), None);
     }
 
     #[test]
-    fn the_petals_never_cover_the_pointer_or_leave_the_screen() {
+    fn the_spiral_never_covers_the_pointer_or_leaves_the_screen() {
         for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (1512.0, 982.0), (1080.0, 1920.0)] {
             // A second screen, which needn't start at nothing.
             for (left, top) in [(0.0, 0.0), (-1920.0, 200.0)] {

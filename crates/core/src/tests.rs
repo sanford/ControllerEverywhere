@@ -288,61 +288,123 @@ fn push(e: &mut Engine, button: Button, at: u64) {
     press(e, button, false, at + 5);
 }
 
-#[test]
-fn every_letter_and_symbol_can_be_typed_with_petals() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    let (mut all, mut at) = (String::new(), 10);
-    for (lt, rt) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
-        axis(&mut e, Axis::LeftTrigger, lt, at);
-        axis(&mut e, Axis::RightTrigger, rt, at);
-        for petal in 0..8 {
-            let a = petal as f32 * std::f32::consts::TAU / 8.0;
-            stick(&mut e, a.sin(), -a.cos(), at + 1);
-            for b in [Button::West, Button::North, Button::East, Button::South] {
-                at += 10;
-                push(&mut e, b, at);
-            }
-        }
+/// Turns the stick to `to` the way a thumb would, a little at a time.
+fn wind(e: &mut Engine, from: f32, to: f32, at: &mut u64) {
+    for i in 1..=60 {
+        let a = (from + (to - from) * i as f32 / 60.0) * std::f32::consts::TAU / TURN as f32;
+        *at += 4;
+        stick(e, a.sin(), -a.cos(), *at);
     }
-    push(&mut e, Button::RightShoulder, at + 10);
-    all.push_str(&typed(&mut e));
-    assert!(all.starts_with("abcdefghijklmnopqrstuvwxyz,.?!'-ABCD"), "{all}");
-    for c in ' '..='~' {
-        assert!(all.contains(c), "{c:?} can't be typed");
-    }
-    assert!(e.typing().is_some(), "still open");
 }
 
 #[test]
-fn petals_stop_the_pointer_and_closing_them_doesnt_throw_it() {
+fn everything_can_be_typed_by_winding_round() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    let mut at = 10;
+    for place in 0..PLACES {
+        wind(&mut e, (place as f32 - 1.0).max(0.0), place as f32, &mut at);
+        push(&mut e, Button::South, at);
+    }
+    let all = typed(&mut e);
+    assert!(all.starts_with("abcdefghijklmnopqrstuvwxyz"), "{all}");
+    assert_eq!(&all[NUMBERS..SYMBOLS], "1234567890");
+    let small: BTreeSet<char> = ('!'..='~').filter(|c| !c.is_ascii_uppercase()).collect();
+    assert_eq!(all.chars().collect::<BTreeSet<_>>(), small);
+    assert_eq!(all.len(), small.len(), "each is there once");
+}
+
+fn toward(e: &mut Engine, place: f32, at: u64) {
+    let a = place * std::f32::consts::TAU / TURN as f32;
+    stick(e, a.sin(), -a.cos(), at);
+}
+
+#[test]
+fn a_letter_stays_when_the_stick_is_let_go_and_goes_to_the_nearer_turn() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    // Straight to d, let go, and twice. Then p, which is back past the top.
+    toward(&mut e, 3.0, 10);
+    stick(&mut e, 0.0, 0.0, 20);
+    push(&mut e, Button::South, 900);
+    push(&mut e, Button::South, 1000);
+    toward(&mut e, 0.0, 1010);
+    toward(&mut e, 15.0, 1020);
+    push(&mut e, Button::South, 1030);
+    // From there, the top is r rather than a.
+    toward(&mut e, 0.0, 1040);
+    push(&mut e, Button::South, 1050);
+    assert_eq!(typed(&mut e), "ddpr");
+}
+
+#[test]
+fn the_triggers_jump_to_numbers_and_symbols_and_back() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    toward(&mut e, 3.0, 10);
+    stick(&mut e, 0.0, 0.0, 20);
+    let mut at = 100;
+    for t in [Axis::LeftTrigger, Axis::LeftTrigger, Axis::LeftTrigger, Axis::RightTrigger, Axis::RightTrigger] {
+        axis(&mut e, t, 1.0, at);
+        axis(&mut e, t, 0.0, at + 10);
+        push(&mut e, Button::South, at + 20);
+        at += 100;
+    }
+    assert_eq!(typed(&mut e), "1d1\"d");
+}
+
+#[test]
+fn the_dpad_steps_and_goes_on_while_held() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    press(&mut e, Button::Right, true, 100);
+    for t in 101..1500 {
+        e.tick(ms(t));
+    }
+    press(&mut e, Button::Right, false, 1500);
+    e.tick(ms(1600));
+    let went = e.typing().unwrap().place;
+    assert!((8..16).contains(&went), "{went}");
+    e.tick(ms(3000));
+    assert_eq!(e.typing().unwrap().place, went, "stops when let go");
+    assert_eq!(e.take(), [], "and sends no arrow keys");
+}
+
+#[test]
+fn an_unsteady_thumb_between_two_letters_doesnt_flicker() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    let mut seen = BTreeSet::new();
+    for i in 0..200 {
+        let a = (4.5 + if i % 2 == 0 { 0.1 } else { -0.1 }) * std::f32::consts::TAU / TURN as f32;
+        stick(&mut e, a.sin(), -a.cos(), 10 + i * 4);
+        seen.insert(e.typing().unwrap().place);
+    }
+    assert_eq!(seen.len(), 1, "{seen:?}");
+}
+
+#[test]
+fn the_right_stick_and_its_press_type_too() {
+    let mut e = with_pad();
+    push(&mut e, Button::North, 0);
+    axis(&mut e, Axis::RightX, 1.0, 10);
+    e.tick(ms(10));
+    push(&mut e, Button::RightStick, 20);
+    assert_eq!(e.take(), [Out::Type(letter(TURN / 4, false))], "and it doesn't scroll");
+}
+
+#[test]
+fn typing_stops_the_pointer_and_closing_doesnt_throw_it() {
     let mut e = with_pad();
     push(&mut e, Button::North, 0);
     stick(&mut e, 1.0, 0.0, 10);
-    // At a petal, the button that closes them types instead.
-    push(&mut e, Button::North, 20);
-    assert_eq!(e.take(), [Out::Type('j')]);
-    e.stop_typing();
+    push(&mut e, Button::East, 20);
     e.tick(ms(40));
+    assert!(e.typing().is_none());
     assert_eq!(e.take(), [], "the stick is still out");
     stick(&mut e, 0.0, 0.0, 50);
     stick(&mut e, 1.0, 0.0, 60);
     assert!(matches!(e.take()[..], [Out::Move { .. }]));
-}
-
-#[test]
-fn a_thumb_that_lets_go_just_before_pressing_still_types() {
-    let mut e = with_pad();
-    push(&mut e, Button::North, 0);
-    stick(&mut e, 0.0, -1.0, 10);
-    stick(&mut e, 0.0, 0.0, 20);
-    push(&mut e, Button::East, 90);
-    assert_eq!(typed(&mut e), "c");
-    // Well after, it closes them.
-    e.tick(ms(400));
-    push(&mut e, Button::East, 410);
-    assert!(e.typing().is_none());
-    assert_eq!(e.take(), []);
 }
 
 #[test]
@@ -355,10 +417,10 @@ fn capitals_by_a_tap_a_lock_or_a_hold() {
         for w in what.chars() {
             at += 20;
             match w {
-                '(' => axis(e, Axis::RightTrigger, 1.0, at),
-                ')' => axis(e, Axis::RightTrigger, 0.0, at),
+                '(' => press(e, Button::LeftShoulder, true, at),
+                ')' => press(e, Button::LeftShoulder, false, at),
                 '_' => at += 1000,
-                _ => push(e, Button::West, at),
+                _ => push(e, Button::South, at),
             }
         }
         typed(e)
@@ -374,11 +436,11 @@ fn backspace_repeats_and_is_let_go_of_however_typing_ends() {
     for how in 0..4 {
         let mut e = with_pad();
         push(&mut e, Button::North, 0);
-        press(&mut e, Button::LeftShoulder, true, 10);
+        press(&mut e, Button::West, true, 10);
         e.tick(ms(500));
         assert_eq!(e.take(), [Out::Hold { what: Hold::Backspace, down: true }, Out::Repeat(Hold::Backspace)]);
         match how {
-            0 => press(&mut e, Button::LeftShoulder, false, 510),
+            0 => press(&mut e, Button::West, false, 510),
             1 => e.stop_typing(),
             2 => e.pause(true, None),
             _ => e.input(Input::Disconnected { pad: 1 }, ms(510)),
@@ -390,13 +452,13 @@ fn backspace_repeats_and_is_let_go_of_however_typing_ends() {
 }
 
 #[test]
-fn a_drag_ends_as_the_petals_open_and_menu_is_enter() {
+fn a_drag_ends_as_the_spiral_opens_and_menu_is_enter() {
     let mut e = with_pad();
     axis(&mut e, Axis::RightTrigger, 1.0, 0);
     push(&mut e, Button::North, 10);
     assert_eq!(e.take(), [Out::Hold { what: L, down: true }, Out::Hold { what: L, down: false }]);
     axis(&mut e, Axis::RightTrigger, 0.0, 20);
     push(&mut e, Button::Start, 30);
-    push(&mut e, Button::South, 40);
+    push(&mut e, Button::North, 40);
     assert_eq!(e.take(), [Out::Tap(Tap::Enter), Out::Type(' ')]);
 }

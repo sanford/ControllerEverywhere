@@ -64,19 +64,19 @@ What would make this better, not just open source:
 
 ## Typing, the signature feature
 
-### Why change the spiral
+### One spiral, with everything on it
 
-Lounger's spiral puts 42 keys on two turns, so each is about 17° wide. That's a small target for a thumb, and far-apart letters mean winding round. The spiral's strengths are that it needs no learning and only one stick, so we keep it as a choice and add something faster.
+Decided 2026-12-26: easy to understand the first time beats fast after practice, and nothing is hidden. Petals (point at one of eight, then press one of four buttons) were built and dropped as too much to learn. They're on the `petals` branch.
 
-### Three modes, one look
+- Y opens it. Turn either stick to a letter, and A types it. The letter also shows large in the middle.
+- Four turns of 17: a to z, everyday punctuation, 0 to 9, then every other symbol on a US keyboard. Each is 21° wide, against about 17° in Lounger's, which had 42 keys on two turns.
+- LT jumps to the numbers and RT to the symbols, and the same one again goes back.
+- X deletes, Y is space, B closes, as on Xbox's own keyboard. Menu is Enter. LB or RB is capitals: held, tapped for one letter, or tapped twice to lock.
+- For one hand, or without the sticks: a stick's own press types too, and the d-pad steps along.
 
-**Petals (proposed default).** Eight petals of four letters. The left stick points at a petal, and A/B/X/Y picks a letter. Each letter is one flick and one press. Targets are 45° wide, over twice the spiral's. The colors match the controller's own buttons.
+Next: starting near likely letters and giving them more room, word suggestions, accents and other layouts.
 
-**Spiral, modernized.** Starts at rest on the most likely next letter. Keys snap with a rumble tick, likely letters get wider, and a quick flick jumps a quarter turn. Only one hand is needed.
-
-**Grid.** A familiar on-screen keyboard layout with d-pad or stick movement, for people who'd rather not learn anything.
-
-### Shared by all three
+### Around it
 
 - **Suggestions:** three words, accepted with the bumpers and d-pad. Runs on the device from a bundled word list, and learns only if turned on.
 - **Your layout:** characters come from the active system layout, including accents and dead keys.
@@ -92,13 +92,8 @@ We'll build a small typing test into the app and use it to choose the default. T
 
 | | First 10 minutes | After 2 hours |
 |---|---|---|
-| Petals | 8 wpm | 16 wpm |
 | Spiral | 6 wpm | 11 wpm |
 | Uncorrected errors | under 2% | under 1% |
-
-If petals don't beat the spiral with real people, the spiral stays the default.
-
-Before release, check for patents on petal-style controller typing. Valve shipped a similar "daisywheel" in Steam.
 
 ## Architecture
 
@@ -226,20 +221,19 @@ Early on purpose: signing, permissions and updates hide surprises.
 
 ### Phase 3: Typing
 
-- Petals, spiral and grid
+- The spiral
 - Suggestions, active system layout, accents, symbols, emoji
 - Placement near the text cursor, themes, rumble ticks
 - Built-in typing test, with results kept on the device
 
 **Auto**
 - [ ] Every character on US, UK, German, French, Danish, Spanish and Russian layouts types correctly on each OS
-- [ ] Image tests for every mode, theme and size
+- [ ] Image tests for every theme and size
 - [ ] Suggestions appear within 30 ms
 - [ ] Typed text never appears in logs or diagnostics
 
 **Hands-on**
 - [ ] At least 8 people, including 2 or more with a motor disability, meet the first-10-minutes targets
-- [ ] The default mode is chosen from those results
 - [ ] Readable from 3 meters on a 1080p TV
 
 **Release: public alpha.**
@@ -361,7 +355,7 @@ Known limit to document: software that can create a virtual controller could sti
 
 ## Next
 
-**Building the real app since 2026-12-26**, Mac and Windows first, in this order: pointer, clicks and scrolling with a menu bar or tray icon (built, being tried by hand); installers, settings and starting at sign-in (built; installing, replacing a running copy and uninstalling tried on Windows, unsigned); a signed v0.1.0 (published 2026-12-26); then petals that type, updates, game detection and admin prompts.
+**Building the real app since 2026-12-26**, Mac and Windows first, in this order: pointer, clicks and scrolling with a menu bar or tray icon (built, being tried by hand); installers, settings and starting at sign-in (built; installing, replacing a running copy and uninstalling tried on Windows, unsigned); a signed v0.1.0 (published 2026-12-26); then a spiral that types, updates, game detection and admin prompts.
 
 **Admin prompts are a separate, optional install:** a switch in settings, "Work at admin prompts", puts a small signed helper in Program Files after one admin prompt. The app itself never needs admin rights.
 

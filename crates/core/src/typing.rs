@@ -1,60 +1,26 @@
-//! Typing with petals: the left stick points at one, and the button in the
-//! same place as a letter types it.
+//! Typing with a spiral: turn either stick to a letter, and A types it.
 
 use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
-use crate::Button;
+/// Everything on a US keyboard, clockwise from the top and outwards. All of it
+/// shows all the time.
+const ALL: &str = "abcdefghijklmnopqrstuvwxyz.,?!'-@_1234567890\":;/()&#$%+=*<>[]{}\\|^~`";
+pub const PLACES: usize = 68;
+/// How many to a turn.
+pub const TURN: usize = 17;
+/// Where the numbers start, and the symbols after them.
+pub const NUMBERS: usize = 34;
+pub const SYMBOLS: usize = 44;
 
-/// Clockwise from the top. In each: left, top, right, bottom, as the buttons are.
-const LETTERS: [[char; 4]; 8] = [
-    ['a', 'b', 'c', 'd'],
-    ['e', 'f', 'g', 'h'],
-    ['i', 'j', 'k', 'l'],
-    ['m', 'n', 'o', 'p'],
-    ['q', 'r', 's', 't'],
-    ['u', 'v', 'w', 'x'],
-    ['y', 'z', ',', '.'],
-    ['?', '!', '\'', '-'],
-];
-const SYMBOLS: [[char; 4]; 8] = [
-    ['1', '2', '3', '4'],
-    ['5', '6', '7', '8'],
-    ['9', '0', '+', '='],
-    ['@', '#', '$', '%'],
-    ['&', '*', '_', '-'],
-    ['(', ')', '[', ']'],
-    ['/', '\\', ':', ';'],
-    ['"', '<', '>', '|'],
-];
-const MORE: [[char; 4]; 8] = [
-    ['£', '€', '¥', '¢'],
-    ['°', '§', '©', '®'],
-    ['±', '×', '÷', '≠'],
-    ['`', '^', '~', '•'],
-    ['–', '—', '…', '·'],
-    ['{', '}', '«', '»'],
-    ['¿', '¡', '“', '”'],
-    ['‘', '’', '™', '¶'],
-];
-
-/// What a place on a petal types.
-pub fn letter(petal: usize, slot: usize, capitals: bool, symbols: bool) -> char {
-    let c = match (symbols, capitals) {
-        (false, _) => LETTERS,
-        (true, false) => SYMBOLS,
-        (true, true) => MORE,
-    }[petal % 8][slot % 4];
+/// What a place on the spiral types.
+pub fn letter(place: usize, capitals: bool) -> char {
+    let c = ALL.as_bytes()[place % PLACES] as char;
     if capitals { c.to_ascii_uppercase() } else { c }
 }
 
-/// The place on a petal that a button types.
-pub fn slot(b: Button) -> Option<usize> {
-    [Button::West, Button::North, Button::East, Button::South].iter().position(|x| *x == b)
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Latch {
+pub(crate) enum Latch {
     #[default]
     Off,
     /// For the next letter.
@@ -62,7 +28,7 @@ pub enum Latch {
     Locked,
 }
 
-/// A trigger that works held, tapped for one letter, or tapped twice to lock.
+/// A button that works held, tapped for one letter, or tapped twice to lock.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Shift {
     since: Option<Duration>,
@@ -100,70 +66,90 @@ impl Shift {
     }
 }
 
-/// What the petals should look like.
+/// What the spiral should look like.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Typing {
-    pub stick: (f32, f32),
-    pub petal: Option<usize>,
+    pub place: usize,
     pub capitals: bool,
-    pub symbols: bool,
     /// Whether they stay that way.
     pub locked: bool,
-    /// How many letters so far, and where the last one was.
+    /// How many letters so far.
     pub typed: u32,
-    pub last: (usize, usize),
 }
-
-/// Thumbs let go a little before they press.
-const LINGER: Duration = Duration::from_millis(120);
 
 #[derive(Default)]
-pub(crate) struct Petals {
-    petal: Option<usize>,
-    /// When the stick was last out at a petal.
-    seen: Duration,
+pub(crate) struct Spiral {
+    /// Stays where it is when the stick is let go, so A types it either way.
+    place: usize,
+    out: bool,
+    /// Where to go back to, after a jump.
+    before: usize,
+    /// The d-pad held: which way, and when it next steps.
+    stepping: Option<(isize, Duration)>,
     pub capitals: Shift,
-    pub symbols: Shift,
     typed: u32,
-    last: (usize, usize),
 }
 
-impl Petals {
-    pub fn aim(&mut self, (x, y): (f32, f32), dead: f32, now: Duration) {
-        // Harder to leave than to enter, so a petal doesn't flicker at the edge.
-        let out = if self.petal.is_some() { dead.max(0.35) } else { (dead + 0.1).max(0.5) };
-        if x.hypot(y) > out {
-            let turn = (y.atan2(x) + PI / 2.0).rem_euclid(TAU);
-            let off = |i: usize| (turn - i as f32 * TAU / 8.0 + PI).rem_euclid(TAU) - PI;
-            if !self.petal.is_some_and(|i| off(i).abs() < TAU / 16.0 + 0.12) {
-                self.petal = Some((turn / (TAU / 8.0)).round() as usize % 8);
+impl Spiral {
+    /// Each direction has a place on every turn. The nearest one along the
+    /// spiral is meant, so winding round goes on from one turn to the next.
+    pub fn aim(&mut self, (x, y): (f32, f32), dead: f32) {
+        let enough = if self.out { dead.max(0.35) } else { (dead + 0.1).max(0.5) };
+        self.out = x.hypot(y) > enough;
+        if !self.out {
+            return;
+        }
+        let to = (y.atan2(x) + PI / 2.0).rem_euclid(TAU) / TAU * TURN as f32;
+        let from = self.place as f32;
+        // Just before the top is also just before the first place.
+        let near = (-1..(PLACES / TURN) as isize).map(|turn| to + (turn * TURN as isize) as f32);
+        let Some(to) = near.filter(|p| *p > -0.5 && *p < PLACES as f32 - 0.5).min_by(|a, b| (a - from).abs().total_cmp(&(b - from).abs())) else { return };
+        // A little past halfway, so it doesn't flicker between two.
+        if (to - from).abs() > 0.65 {
+            self.place = to.round() as usize;
+        }
+    }
+
+    /// To where those start, or back from them.
+    pub fn jump(&mut self, to: usize) {
+        let end = if to == NUMBERS { SYMBOLS } else { PLACES };
+        if (to..end).contains(&self.place) {
+            self.place = self.before;
+        } else {
+            if self.place < NUMBERS {
+                self.before = self.place;
             }
-            self.seen = now;
-        } else if now.saturating_sub(self.seen) > LINGER {
-            self.petal = None;
+            self.place = to;
         }
     }
 
-    /// What that place types, if the stick is at a petal.
-    pub fn press(&mut self, slot: usize) -> Option<char> {
-        let petal = self.petal?;
-        let c = letter(petal, slot, self.capitals.on(), self.symbols.on());
-        self.capitals.typed();
-        self.symbols.typed();
+    pub fn step(&mut self, by: isize, again: Duration) {
+        self.place = (self.place as isize + by).rem_euclid(PLACES as isize) as usize;
+        self.stepping = Some((by, again));
+    }
+
+    pub fn stop(&mut self) {
+        self.stepping = None;
+    }
+
+    pub fn tick(&mut self, now: Duration, every: Duration) {
+        if let Some((by, at)) = self.stepping
+            && now >= at
+        {
+            self.step(by, now + every);
+        }
+    }
+
+    pub fn press(&mut self) -> char {
+        let c = letter(self.place, self.capitals.on());
+        if c.is_ascii_alphabetic() {
+            self.capitals.typed();
+        }
         self.typed += 1;
-        self.last = (petal, slot);
-        Some(c)
+        c
     }
 
-    pub fn show(&self, stick: (f32, f32)) -> Typing {
-        Typing {
-            stick,
-            petal: self.petal,
-            capitals: self.capitals.on(),
-            symbols: self.symbols.on(),
-            locked: self.capitals.latch == Latch::Locked || self.symbols.latch == Latch::Locked,
-            typed: self.typed,
-            last: self.last,
-        }
+    pub fn show(&self) -> Typing {
+        Typing { place: self.place, capitals: self.capitals.on(), locked: self.capitals.latch == Latch::Locked, typed: self.typed }
     }
 }
