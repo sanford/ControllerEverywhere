@@ -16,6 +16,7 @@ mod settings;
 mod setup;
 mod store;
 mod tray;
+mod update;
 
 use std::sync::mpsc::channel;
 
@@ -36,6 +37,12 @@ fn installer_step(step: &str) {
 fn main() {
     if let Some(step) = std::env::args().nth(1).filter(|a| a.starts_with("--veloapp-")) {
         return installer_step(&step);
+    }
+    if std::env::args().nth(1).is_some_and(|a| a == update::VERSION) {
+        return println!(env!("CARGO_PKG_VERSION"));
+    }
+    if std::env::args().nth(1).is_some_and(|a| a == update::UPDATING) {
+        return update::run(&store::folder());
     }
     ce_platform::prepare();
     if std::env::args().any(|a| a == "--guard") {
@@ -61,6 +68,8 @@ fn main() {
         let (ask, asks) = channel();
         let (tell, told) = async_channel::unbounded::<Option<Status>>();
         let ended = tell.clone();
+        let used = std::sync::Arc::new(driver::Used::default());
+        let using = used.clone();
         let hears = ask.clone();
         // The window asks to be told of the next button pressed, or not to be
         // after all. Once it's closed, it isn't asking.
@@ -74,7 +83,7 @@ fn main() {
         };
         std::thread::spawn(move || {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                driver::run(asks, dry, heard, move |s| {
+                driver::run(asks, dry || update::trying_out().is_some(), &using, heard, move |s| {
                     let _ = tell.send_blocking(Some(s));
                 })
             }));
@@ -88,7 +97,8 @@ fn main() {
         let setup = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--setup", |_| {})));
         // Nobody looks for a new icon by the clock, so show them around.
         let mut shown = false;
-        if !dry {
+        let windows = !dry && update::trying_out().is_none();
+        if windows {
             if store::first_run(&store::path()) {
                 setup::begin(&store::folder());
             }
@@ -107,6 +117,16 @@ fn main() {
             }
             one::Asked::Settings => opens.lock().unwrap_or_else(|e| e.into_inner()).open(),
         });
+        if !dry {
+            update::well_soon(store::folder());
+            let (quit, open) = (ask.clone(), [opener.clone(), setup.clone()]);
+            let free = move || used.long_ago() && open.iter().all(|w| !w.lock().unwrap_or_else(|e| e.into_inner()).is_open());
+            update::watch(store::folder(), free, move || {
+                if quit.send(Ask::Quit).is_err() {
+                    std::process::exit(0);
+                }
+            });
+        }
         let tray = Tray::new(move |c| {
             if matches!(c, Chosen::Setup) {
                 return allow.lock().unwrap_or_else(|e| e.into_inner()).open();
@@ -137,7 +157,7 @@ fn main() {
                         problem = s.problem.is_some();
                         // Without it nothing would happen, and nothing say why.
                         // A Steam controller plugged in later needs one more.
-                        if s.needs() && !shown && !dry {
+                        if s.needs() && !shown && windows {
                             setup.lock().unwrap_or_else(|e| e.into_inner()).open();
                         }
                         shown = s.needs();
@@ -145,7 +165,10 @@ fn main() {
                     }
                     // Kept up, so the reason can be read.
                     None if problem => continue,
-                    None => break,
+                    None => {
+                        update::well(&store::folder());
+                        break;
+                    }
                 }
             }
             cx.update(|cx| cx.quit());

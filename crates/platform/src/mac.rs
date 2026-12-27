@@ -636,6 +636,32 @@ pub fn detach(c: &mut std::process::Command) {
     std::os::unix::process::CommandExt::process_group(c, 0);
 }
 
+/// Whether an app is whole, ours, and signed by Awesome Machinery with the
+/// certificate Apple gives for apps outside its store.
+pub fn check_signed(app: &std::path::Path) -> Result<(), String> {
+    const OURS: &str = "=anchor apple generic and identifier \"com.controllereverywhere.mac\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"Q8QUDQ638Y\"";
+    let said = std::process::Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", OURS]).arg(app).output().map_err(|e| e.to_string())?;
+    if said.status.success() { Ok(()) } else { Err(format!("not signed by us: {}", String::from_utf8_lossy(&said.stderr).trim())) }
+}
+
+/// Ends the copy of this app that's inside `app`.
+pub fn end_in(app: &std::path::Path) {
+    let program = app.join("Contents/MacOS/ControllerEverywhere");
+    let Ok(program) = std::fs::canonicalize(program) else { return };
+    let mut pids = vec![0i32; 8192];
+    // SAFETY: buffers with their sizes, plain queries, and our own programs.
+    unsafe {
+        let n = libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as i32).max(0) as usize;
+        for pid in pids.into_iter().take(n) {
+            let mut path = [0u8; 4096];
+            let length = libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32).max(0) as usize;
+            if length > 0 && path[..length] == *program.as_os_str().as_encoded_bytes() {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
 /// Ends another copy of this app that's running for the same person. Not the
 /// copies it started: its guard lets go of what it held, and they end after it.
 pub fn end_other() {

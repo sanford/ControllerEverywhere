@@ -8,15 +8,18 @@
 #
 # OUT is another folder to put it in, so a build to try doesn't replace a release.
 #
+# PROFILE=dev makes a debug build, which can be told to update from a folder.
+#
 # TIMESTAMP=1 adds Apple's timestamp, which a release needs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --release --locked -p controller-everywhere
+profile=${PROFILE:-release}
+cargo build --profile "$profile" --locked -p controller-everywhere
 app="${OUT:-target/bundle}/ControllerEverywhere.app"
 version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/ControllerEverywhere "$app/Contents/MacOS/"
+cp "target/${profile/#dev/debug}/ControllerEverywhere" "$app/Contents/MacOS/"
 cp assets/icon/app.icns "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

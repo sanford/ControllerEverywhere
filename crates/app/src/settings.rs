@@ -44,6 +44,10 @@ impl Opener {
         self.1.as_mut().and_then(|c| c.stdin.as_mut()).is_some_and(|i| writeln!(i, "{line}").is_ok())
     }
 
+    pub fn is_open(&mut self) -> bool {
+        self.1.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
     pub fn open(&mut self) {
         if let Some(c) = &mut self.1
             && matches!(c.try_wait(), Ok(None))
@@ -222,6 +226,11 @@ impl SettingsWindow {
         self.problem = ce_platform::start_at_login(on).err().map(|e| format!("Starting when you sign in: {e}"));
         self.at_login = ce_platform::starts_at_login();
         cx.notify();
+    }
+
+    fn update(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.chosen.updates = on;
+        self.save(cx);
     }
 
     fn suggest(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -547,6 +556,7 @@ impl Render for SettingsWindow {
                 })));
             jumps.to(line)
         };
+        let updates = switch("updates", "Update automatically", self.chosen.updates, Self::update, cx);
         let suggest = switch("suggest", "Suggest words as you type", self.chosen.suggest, Self::suggest, cx);
         let games = switch("games", "Pause for games", self.chosen.games, Self::games, cx);
         let at_login = self.at_login.map(|on| switch("at-login", "Start when you sign in", on, Self::start_at_login, cx));
@@ -570,7 +580,7 @@ impl Render for SettingsWindow {
         });
         let page = div().flex().flex_col().gap_5();
         let page = match self.tab {
-            Tab::General => page.child(heading("General")).child(div().flex().flex_col().gap_3().children(at_login).child(games).children(activity)).child(div().pt_4().text_color(quiet).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
+            Tab::General => page.child(heading("General")).child(div().flex().flex_col().gap_3().children(at_login).child(games).child(updates).children(activity)).child(div().pt_4().text_color(quiet).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
             Tab::Pointer => {
                 let rows: Vec<_> = (0..ROWS.len()).map(|i| self.row(i, cx)).collect();
                 let reset = Button::new("reset-pointer").outline().h(BIG).px_5().label("Reset Pointer").on_click(cx.listener(|me, _, window, cx| {
@@ -924,6 +934,9 @@ mod tests {
         assert!(!Chosen::load(&path).suggest);
         click(cx, "General tab");
         click(cx, "Pause for games");
+        assert!(Chosen::load(&path).updates);
+        click(cx, "Update automatically");
+        assert!(!Chosen::load(&path).updates);
         assert!(!Chosen::load(&path).games);
         click(cx, "Buttons tab");
         click(cx, "Y: Nothing. Change");

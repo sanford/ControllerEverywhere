@@ -535,6 +535,50 @@ pub fn detach(c: &mut std::process::Command) {
     std::os::windows::process::CommandExt::creation_flags(c, CREATE_NO_WINDOW);
 }
 
+/// Whether a program is whole, and signed by Awesome Machinery with a certificate
+/// Windows trusts.
+pub fn check_signed(program: &std::path::Path) -> Result<(), String> {
+    use windows_sys::Win32::Security::Cryptography::{CERT_NAME_ATTR_TYPE, CertGetNameStringW};
+    use windows_sys::Win32::Security::WinTrust::*;
+    let path: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(program.as_os_str()).chain([0]).collect();
+    let mut file = WINTRUST_FILE_INFO { cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32, pcwszFilePath: path.as_ptr(), ..Default::default() };
+    // SAFETY: zeroes are none of each, and all that's needed is set below.
+    let mut asked: WINTRUST_DATA = unsafe { std::mem::zeroed() };
+    asked.cbStruct = size_of::<WINTRUST_DATA>() as u32;
+    asked.dwUIChoice = WTD_UI_NONE;
+    asked.fdwRevocationChecks = WTD_REVOKE_NONE;
+    asked.dwUnionChoice = WTD_CHOICE_FILE;
+    asked.Anonymous.pFile = &mut file;
+    asked.dwStateAction = WTD_STATEACTION_VERIFY;
+    let mut kind = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    // SAFETY: structures with their sizes that outlive the calls, pointers checked
+    // before they're followed, and what was opened is closed.
+    unsafe {
+        let said = WinVerifyTrust(std::ptr::null_mut(), &mut kind, (&raw mut asked).cast());
+        let mut by = String::new();
+        let found = WTHelperProvDataFromStateData(asked.hWVTStateData);
+        if said == 0 && !found.is_null() {
+            let signer = WTHelperGetProvSignerFromChain(found, 0, 0, 0);
+            if !signer.is_null() && (*signer).csCertChain > 0 && !(*signer).pasCertChain.is_null() {
+                let mut name = [0u16; 256];
+                let organization = c"2.5.4.10";
+                let n = CertGetNameStringW((*(*signer).pasCertChain).pCert, CERT_NAME_ATTR_TYPE, 0, organization.as_ptr().cast(), name.as_mut_ptr(), name.len() as u32);
+                by = String::from_utf16_lossy(&name[..(n as usize).saturating_sub(1)]);
+            }
+        }
+        asked.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust(std::ptr::null_mut(), &mut kind, (&raw mut asked).cast());
+        match said {
+            0 if by == "Awesome Machinery, LLC" => Ok(()),
+            0 => Err(format!("signed by someone else: {by}")),
+            _ => Err(format!("not signed: {said:#x}")),
+        }
+    }
+}
+
+/// Windows ends it by its handle.
+pub fn end_in(_: &std::path::Path) {}
+
 /// Ends another copy of this app that's running for the same person. Not the
 /// copies it started: its guard lets go of what it held, and they end after it.
 pub fn end_other() {

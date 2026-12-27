@@ -40,6 +40,25 @@ pub enum Ask {
     Quit,
 }
 
+/// When the controller was last used, for what has to wait till it isn't.
+pub struct Used(std::sync::Mutex<Instant>);
+
+impl Default for Used {
+    fn default() -> Self {
+        Self(Instant::now().into())
+    }
+}
+
+impl Used {
+    fn now(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    pub fn long_ago(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).elapsed() > if cfg!(debug_assertions) { Duration::from_secs(5) } else { Duration::from_secs(5 * 60) }
+    }
+}
+
 /// While something moves, and while nothing does.
 const BUSY: Duration = Duration::from_millis(4);
 const IDLE: Duration = Duration::from_millis(8);
@@ -47,7 +66,7 @@ const NO_PAD: Duration = Duration::from_millis(50);
 /// How long the keyboard waits to learn where the text is.
 const A_MOMENT: Duration = Duration::from_millis(200);
 
-pub fn run(asks: Receiver<Ask>, dry: bool, heard: impl Fn(Button), tell: impl Fn(Status)) {
+pub fn run(asks: Receiver<Ask>, dry: bool, used: &Used, heard: impl Fn(Button), tell: impl Fn(Status)) {
     let mut guard = Guard::start(dry);
     let quiet = Quiet::start();
     let (mut keyboard, mut focus, mut opened) = (Keyboard::default(), Focus::default(), None);
@@ -85,6 +104,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, heard: impl Fn(Button), tell: impl Fn
             match &i {
                 Input::Connected { name, .. } => println!("connected: {name}"),
                 Input::Disconnected { .. } => println!("a controller disconnected"),
+                Input::Button { .. } => used.now(),
                 _ => {}
             }
             engine.input(i, now);
@@ -100,6 +120,10 @@ pub fn run(asks: Receiver<Ask>, dry: bool, heard: impl Fn(Button), tell: impl Fn
             engine.click_ended(now);
         }
         engine.tick(now);
+        // Paused, somebody is in a game, or wants it to stay paused.
+        if engine.busy() || (engine.paused() && engine.pads().next().is_some()) || engine.typing().is_some() {
+            used.now();
+        }
         if engine.pads().next().is_some()
             && let Some(pause) = games.look(engine.paused(), chosen.games)
         {
