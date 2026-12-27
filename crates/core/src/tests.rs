@@ -243,7 +243,10 @@ fn nothing_is_ever_left_held() {
                 0..3 => e.input(Input::Connected { pad, name: String::new() }, ms(now)),
                 3..5 => e.input(Input::Disconnected { pad }, ms(now)),
                 5 => {
-                    let (b, a) = (buttons[next(buttons.len() as u64) as usize], Action::ALL[next(16) as usize].0);
+                    let (b, a) = (buttons[next(buttons.len() as u64) as usize], Action::ALL[next(18) as usize].0);
+                    if next(4) == 0 {
+                        e.settings.buttons = Buttons::from_saved(Hands::ALL[next(3) as usize].0, &Default::default());
+                    }
                     e.settings.buttons.set(b, a);
                 }
                 6 => {
@@ -797,10 +800,138 @@ fn something_always_clicks() {
     assert!(!b.set(Button::South, Action::Enter), "a paddle isn't enough, since not every controller has one");
     assert_eq!(b.get(Button::South), Action::Click);
     assert!(b.set(Button::LeftShoulder, Action::Click) && b.set(Button::South, Action::Enter));
-    assert_eq!(Buttons::from_saved(&b.saved()), b);
+    assert_eq!(Buttons::from_saved(Hands::Both, &b.saved()), b);
     assert_eq!(b.saved().len(), 3, "only what's changed");
     // A file made by hand, or by a newer version.
     let odd = [("south", "nothing"), ("right-trigger", "nothing"), ("east", "dance"), ("elbow", "click")];
-    let odd = Buttons::from_saved(&odd.map(|(b, a)| (b.to_string(), a.to_string())).into());
+    let odd = Buttons::from_saved(Hands::Both, &odd.map(|(b, a)| (b.to_string(), a.to_string())).into());
     assert_eq!((odd.get(Button::South), odd.get(Button::RightTrigger), odd.get(Button::East)), (Action::Click, Action::Nothing, Action::RightClick));
+}
+
+/// The same test for either hand, by what's in the same place.
+fn one_handed(hands: Hands, test: impl Fn(Engine, &dyn Fn(Button) -> Button, Axis, Axis)) {
+    let mut e = with_pad();
+    e.settings.buttons = Buttons::from_saved(hands, &Default::default());
+    let all = [Button::LeftShoulder, Button::LeftStick, Button::Up, Button::Down, Button::Left, Button::Right, Button::Back, Button::UpperLeftPaddle, Button::LowerLeftPaddle, Button::RightShoulder, Button::RightStick, Button::North, Button::South, Button::West, Button::East, Button::Start, Button::UpperRightPaddle, Button::LowerRightPaddle];
+    let there = |b: Button| all.into_iter().find(|x| hands.as_left(*x) == Some(b)).unwrap();
+    let (stick, trigger) = if hands == Hands::Left { (Axis::LeftX, Axis::LeftTrigger) } else { (Axis::RightX, Axis::RightTrigger) };
+    test(e, &there, stick, trigger);
+}
+
+#[test]
+fn one_hand_can_do_everything() {
+    for hands in [Hands::Left, Hands::Right] {
+        one_handed(hands, |mut e, there, stick, trigger| {
+            axis(&mut e, stick, 0.5, 0);
+            e.tick(ms(10));
+            assert!(matches!(e.take()[..], [Out::Move { dx, .. }] if dx > 0.0), "{hands:?}");
+            axis(&mut e, stick, 0.0, 10);
+            axis(&mut e, trigger, 1.0, 20);
+            axis(&mut e, trigger, 0.0, 30);
+            push(&mut e, there(Button::LeftShoulder), 40);
+            let click = |what| [Out::Hold { what, down: true }, Out::Hold { what, down: false }];
+            assert_eq!(e.take(), [click(L), click(Hold::RightClick)].concat());
+            for (button, down, at) in [(Button::Up, false, 100), (Button::Down, true, 500)] {
+                press(&mut e, there(button), true, at);
+                e.tick(ms(at + 50));
+                e.tick(ms(at + 100));
+                assert!(e.busy());
+                press(&mut e, there(button), false, at + 100);
+                e.tick(ms(at + 110));
+                e.tick(ms(at + 300));
+                assert!(!e.busy());
+                let out = e.take();
+                assert!(!out.is_empty() && out.iter().all(|o| matches!(o, Out::Scroll { dy, .. } if (*dy > 0.0) == down)), "{out:?}");
+            }
+            // Slowly enough for a real d-pad to be sure of itself.
+            for (at, b) in [Button::Left, Button::Right, Button::Back].into_iter().enumerate() {
+                push(&mut e, there(b), 1000 + at as u64 * 100);
+                e.tick(ms(1050 + at as u64 * 100));
+            }
+            assert_eq!(e.take(), [vec![Out::Tap(Tap::Back)], click(Hold::Enter).to_vec(), vec![Out::Tap(Tap::Escape)]].concat());
+        });
+    }
+}
+
+#[test]
+fn one_hand_can_type() {
+    for hands in [Hands::Left, Hands::Right] {
+        for opens in [Button::LeftStick, Button::LowerLeftPaddle] {
+            one_handed(hands, |mut e, there, stick, trigger| {
+                push(&mut e, there(opens), 0);
+                e.typing_into(false);
+                e.tick(ms(10));
+                assert_eq!(e.typing().unwrap().hands, hands);
+                push(&mut e, there(Button::Back), 20);
+                axis(&mut e, stick, 1.0, 30);
+                e.tick(ms(40));
+                axis(&mut e, stick, 0.0, 50);
+                e.tick(ms(60));
+                axis(&mut e, trigger, 1.0, 70);
+                axis(&mut e, trigger, 0.0, 80);
+                push(&mut e, there(Button::LeftShoulder), 90);
+                push(&mut e, there(Button::Right), 100);
+                e.tick(ms(200));
+                let out = e.take();
+                assert!(matches!(out[..], [Out::Type('B'), Out::Type(' '), Out::Tap(Tap::Enter)]), "{out:?}");
+                press(&mut e, there(Button::Left), true, 300);
+                e.tick(ms(350));
+                press(&mut e, there(Button::Left), false, 360);
+                e.tick(ms(400));
+                assert_eq!(e.take(), [Out::Hold { what: Hold::Backspace, down: true }, Out::Hold { what: Hold::Backspace, down: false }]);
+                // Held, it's caps lock and not a pause.
+                press(&mut e, there(Button::Back), true, 500);
+                e.tick(ms(1000));
+                e.tick(ms(2000));
+                press(&mut e, there(Button::Back), false, 2000);
+                assert!(!e.paused() && e.typing().unwrap().locked);
+                push(&mut e, there(opens), 2100);
+                assert!(e.typing().is_none());
+                assert_eq!(e.take(), []);
+            });
+        }
+    }
+}
+
+#[test]
+fn one_hand_pauses_by_holding_and_the_other_half_does_nothing() {
+    for (hands, other) in [(Hands::Left, Hands::Right), (Hands::Right, Hands::Left)] {
+        one_handed(hands, |mut e, there, _, _| {
+            for paused in [true, false] {
+                let at = if paused { 0 } else { 5000 };
+                press(&mut e, there(Button::Back), true, at);
+                e.tick(ms(at + 900));
+                assert_eq!(e.take(), []);
+                e.tick(ms(at + 1000));
+                e.tick(ms(at + 3000));
+                press(&mut e, there(Button::Back), false, at + 3001);
+                assert_eq!(e.take(), [Out::Paused { pad: Some(1), paused }]);
+            }
+            use Button::*;
+            for typing in [false, true] {
+                if typing {
+                    push(&mut e, there(LeftStick), 9000);
+                }
+                let mut at = 10_000;
+                for b in [LeftShoulder, LeftStick, Up, Down, Left, Right, Back, UpperLeftPaddle, LowerLeftPaddle, RightShoulder, RightStick, North, South, West, East, Start, UpperRightPaddle, LowerRightPaddle].into_iter().filter(|b| other.reach(*b)) {
+                    press(&mut e, b, true, at);
+                    e.tick(ms(at + 1500));
+                    press(&mut e, b, false, at + 1500);
+                    e.tick(ms(at + 1600));
+                    at += 2000;
+                }
+                for a in [if other == Hands::Left { Axis::LeftTrigger } else { Axis::RightTrigger }, if other == Hands::Left { Axis::LeftX } else { Axis::RightX }] {
+                    axis(&mut e, a, 1.0, at);
+                    e.tick(ms(at + 10));
+                }
+                assert_eq!(e.take(), [], "{hands:?}, typing {typing}");
+                assert_eq!(e.typing().is_some(), typing);
+            }
+        });
+        // Its own trigger is the only thing left to click with.
+        let mut b = Buttons::from_saved(hands, &Default::default());
+        let trigger = if hands == Hands::Left { Button::LeftTrigger } else { Button::RightTrigger };
+        assert!(b.set(if hands == Hands::Left { Button::South } else { Button::Up }, Action::Click));
+        assert!(!b.set(trigger, Action::Nothing), "a click out of reach isn't one");
+    }
 }

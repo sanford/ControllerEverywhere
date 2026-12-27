@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ce_core::Hands;
 use ce_platform::Permission;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
@@ -76,6 +77,7 @@ pub struct Setup {
     /// Our window, where there's a real one.
     view: Option<*mut std::ffi::c_void>,
     problem: Option<String>,
+    hands: Hands,
     icon: std::sync::Arc<Image>,
     /// For on coral.
     name: std::sync::Arc<Image>,
@@ -130,6 +132,7 @@ impl Setup {
             by_hand: ce_platform::adds_by_hand(),
             view: view(window),
             problem: None,
+            hands: crate::store::Chosen::load(&crate::store::path()).buttons().hands(),
             icon: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec())),
             name: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/logo/name-white.svg").to_vec())),
             focus,
@@ -148,6 +151,7 @@ impl Setup {
         self.guide = guide;
         self.steam = steam;
         self.login = Some(true);
+        self.hands = Hands::Both;
         self._looking = Task::ready(());
     }
 
@@ -225,6 +229,17 @@ impl Setup {
             // Which ends this window too.
             one::ask(&self.folder, one::Asked::Quit);
         }
+    }
+
+    fn hold(&mut self, hands: Hands, cx: &mut Context<Self>) {
+        let path = crate::store::path();
+        let mut chosen = crate::store::Chosen::load(&path);
+        chosen.set_hands(hands);
+        match chosen.save(&path) {
+            Ok(()) => (self.hands, self.problem) = (hands, None),
+            Err(e) => self.problem = Some(format!("Couldn't save: {e}")),
+        }
+        cx.notify();
     }
 
     fn finish(&mut self, then_settings: bool, cx: &mut Context<Self>) {
@@ -309,7 +324,11 @@ impl Setup {
                         })))
                 });
                 let icon = if cfg!(target_os = "macos") { "To change settings or see what each button does, click the controller icon in the menu bar." } else { "To change settings or see what each button does, click the controller icon near the clock." };
-                body.child(heading("✓ You're ready")).child(lead("The left stick should now let you move the pointer.")).child(lead(icon)).children(login)
+                body.child(heading("✓ You're ready")).child(lead(if self.hands == Hands::Right { "The right stick should now let you move the pointer." } else { "The left stick should now let you move the pointer." }))
+                    .child(lead(icon))
+                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("I hold the controller with"))
+                    .child(crate::settings::which_hands(self.hands, Self::hold, cx))
+                    .children(login)
             }
         }
     }
@@ -358,7 +377,11 @@ impl Setup {
                     .into_any_element()
             }
             Page::Ready => {
-                let buttons = [("Left stick", "Move the pointer"), ("Right stick", "Scroll"), ("A", "Click"), ("Press left stick", "Open the keyboard"), ("View + Menu", "Pause and resume")];
+                let buttons = match self.hands {
+                    Hands::Both => [("Left stick", "Move the pointer"), ("Right stick", "Scroll"), ("A", "Click"), ("Press left stick", "Open the keyboard"), ("View + Menu", "Pause and resume")],
+                    Hands::Left => [("Left stick", "Move the pointer"), ("D-pad up and down", "Scroll"), ("Left trigger", "Click"), ("Press left stick", "Open the keyboard"), ("Hold View", "Pause and resume")],
+                    Hands::Right => [("Right stick", "Move the pointer"), ("Y and A", "Scroll"), ("Right trigger", "Click"), ("Press right stick", "Open the keyboard"), ("Hold Menu", "Pause and resume")],
+                };
                 card()
                     .flex()
                     .flex_col()

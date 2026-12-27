@@ -18,6 +18,8 @@ fn main() {
         ("done", Typing { row: 0, column: 4, word: "the".into(), done: true, words: words("teh they their then"), ..Default::default() }),
         ("moving", Typing { row: 0, column: 4, moving: true, word: "the".into(), words: words("they their then these"), ..Default::default() }),
         ("private", Typing { row: 0, column: 7, private: true, off: true, ..Default::default() }),
+        ("left", Typing { row: 0, column: 7, word: "th".into(), words: words("the that this that's"), hands: ce_core::Hands::Left, ..Default::default() }),
+        ("right", Typing { row: 0, column: 7, word: "th".into(), words: words("the that this that's"), hands: ce_core::Hands::Right, ..Default::default() }),
         ("capitals", Typing { row: 3, column: 3, capitals: true, more: true, ..Default::default() }),
     ] {
         let text = platform::current_platform(true).text_system();

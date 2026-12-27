@@ -20,11 +20,88 @@ pub enum Action {
     Keyboard,
     /// Slows the pointer while it's held.
     Slow,
+    /// For as long as it's held.
+    ScrollUp,
+    ScrollDown,
     Up,
     Down,
     Left,
     Right,
     Nothing,
+}
+
+/// Which hands hold the controller. With one, everything is on that half, and
+/// the other half does nothing until it's chosen to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hands {
+    #[default]
+    Both,
+    Left,
+    Right,
+}
+
+impl Hands {
+    /// With the names they're saved by, which mustn't change.
+    pub const ALL: [(Hands, &'static str); 3] = [(Hands::Both, "both"), (Hands::Left, "left"), (Hands::Right, "right")];
+
+    /// Whether a button is within reach.
+    pub fn reach(self, button: Button) -> bool {
+        use Button::*;
+        match self {
+            Hands::Both => true,
+            Hands::Left => matches!(button, LeftTrigger | LeftShoulder | LeftStick | Up | Down | Left | Right | Back | UpperLeftPaddle | LowerLeftPaddle),
+            Hands::Right => matches!(button, RightTrigger | RightShoulder | RightStick | North | South | West | East | Start | UpperRightPaddle | LowerRightPaddle),
+        }
+    }
+
+    /// With one hand, held to pause and to resume.
+    pub fn pauses(self) -> Option<Button> {
+        match self {
+            Hands::Both => None,
+            Hands::Left => Some(Button::Back),
+            Hands::Right => Some(Button::Start),
+        }
+    }
+
+    /// The left hand's button in the same place as the right's, so that the two
+    /// layouts are one.
+    pub(crate) fn as_left(self, button: Button) -> Option<Button> {
+        use Button::*;
+        if !self.reach(button) {
+            return None;
+        }
+        Some(match button {
+            RightTrigger => LeftTrigger,
+            RightShoulder => LeftShoulder,
+            RightStick => LeftStick,
+            North => Up,
+            South => Down,
+            West => Left,
+            East => Right,
+            Start => Back,
+            UpperRightPaddle => UpperLeftPaddle,
+            LowerRightPaddle => LowerLeftPaddle,
+            b => b,
+        })
+    }
+
+    fn usual(self, button: Button) -> Action {
+        if self == Hands::Both {
+            return BUTTONS.iter().find(|b| b.0 == button).map_or(Action::Nothing, |b| b.2);
+        }
+        match self.as_left(button) {
+            Some(Button::LeftTrigger | Button::UpperLeftPaddle) => Action::Click,
+            Some(Button::LeftShoulder) => Action::RightClick,
+            // Two ways, since pressing the stick is a challenge for some.
+            Some(Button::LeftStick | Button::LowerLeftPaddle) => Action::Keyboard,
+            Some(Button::Up) => Action::ScrollUp,
+            Some(Button::Down) => Action::ScrollDown,
+            Some(Button::Left) => Action::Back,
+            Some(Button::Right) => Action::Enter,
+            Some(Button::Back) => Action::Escape,
+            _ => Action::Nothing,
+        }
+    }
 }
 
 /// How an action behaves.
@@ -33,13 +110,13 @@ pub(crate) enum Does {
     Hold(Hold),
     Tap(Tap),
     Keyboard,
-    /// Nothing to send. Slowing is looked up as the pointer moves.
+    /// Nothing to send. Slowing and scrolling are looked up as time passes.
     Quiet,
 }
 
 impl Action {
     /// With the names they're saved by, which mustn't change.
-    pub const ALL: [(Action, &'static str); 16] = [
+    pub const ALL: [(Action, &'static str); 18] = [
         (Action::Click, "click"),
         (Action::RightClick, "right-click"),
         (Action::MiddleClick, "middle-click"),
@@ -52,6 +129,8 @@ impl Action {
         (Action::Keyboard, "keyboard"),
         (Action::Slow, "slow"),
         (Action::Nothing, "nothing"),
+        (Action::ScrollUp, "scroll-up"),
+        (Action::ScrollDown, "scroll-down"),
         (Action::Up, "up"),
         (Action::Down, "down"),
         (Action::Left, "left"),
@@ -74,7 +153,7 @@ impl Action {
             Action::Forward => Does::Tap(Tap::Forward),
             Action::Launcher => Does::Tap(Tap::Launcher),
             Action::Keyboard => Does::Keyboard,
-            Action::Slow | Action::Nothing => Does::Quiet,
+            Action::Slow | Action::ScrollUp | Action::ScrollDown | Action::Nothing => Does::Quiet,
         }
     }
 }
@@ -111,14 +190,21 @@ impl Button {
     }
 }
 
-/// Something on every controller always clicks, or there'd be no way to put it
+/// Something within reach on every controller always clicks, or there'd be no way to put it
 /// right without a mouse.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Buttons(BTreeMap<Button, Action>);
+pub struct Buttons {
+    hands: Hands,
+    changed: BTreeMap<Button, Action>,
+}
 
 impl Buttons {
+    pub fn hands(&self) -> Hands {
+        self.hands
+    }
+
     pub fn get(&self, button: Button) -> Action {
-        self.0.get(&button).copied().unwrap_or_else(|| usual(button))
+        self.changed.get(&button).copied().unwrap_or_else(|| self.hands.usual(button))
     }
 
     /// Whether it could be: the last one that clicks has to stay.
@@ -127,10 +213,10 @@ impl Buttons {
             return false;
         }
         let was = self.clone();
-        if action == usual(button) {
-            self.0.remove(&button);
+        if action == self.hands.usual(button) {
+            self.changed.remove(&button);
         } else {
-            self.0.insert(button, action);
+            self.changed.insert(button, action);
         }
         let clicks = self.clicks();
         if !clicks {
@@ -140,30 +226,30 @@ impl Buttons {
     }
 
     fn clicks(&self) -> bool {
-        BUTTONS.iter().any(|b| !b.0.is_paddle() && self.get(b.0) == Action::Click)
+        BUTTONS.iter().any(|b| !b.0.is_paddle() && self.hands.reach(b.0) && self.get(b.0) == Action::Click)
     }
 
     /// Only what's been changed.
     pub fn saved(&self) -> BTreeMap<String, String> {
         let name = |a: Action| Action::ALL.iter().find(|x| x.0 == a).map(|x| x.1.to_string());
-        BUTTONS.iter().filter_map(|b| Some((b.1.to_string(), name(*self.0.get(&b.0)?)?))).collect()
+        BUTTONS.iter().filter_map(|b| Some((b.1.to_string(), name(*self.changed.get(&b.0)?)?))).collect()
     }
 
     /// Leaves out what it doesn't know.
-    pub fn from_saved(saved: &BTreeMap<String, String>) -> Self {
+    pub fn from_saved(hands: Hands, saved: &BTreeMap<String, String>) -> Self {
         let all = saved.iter().filter_map(|(button, action)| {
             let button = BUTTONS.iter().find(|b| b.1 == button)?.0;
             Some((button, Action::ALL.iter().find(|a| a.1 == action)?.0))
         });
         // Together, since the click may have moved from one to another.
-        let mut buttons = Self(all.filter(|(b, a)| *a != usual(*b)).collect());
+        let mut buttons = Self { hands, changed: all.filter(|(b, a)| *a != hands.usual(*b)).collect() };
         if !buttons.clicks() {
-            buttons.0.remove(&Button::South);
+            buttons.changed.remove(&match hands {
+                Hands::Both => Button::South,
+                Hands::Left => Button::LeftTrigger,
+                Hands::Right => Button::RightTrigger,
+            });
         }
         buttons
     }
-}
-
-fn usual(button: Button) -> Action {
-    BUTTONS.iter().find(|b| b.0 == button).map_or(Action::Nothing, |b| b.2)
 }

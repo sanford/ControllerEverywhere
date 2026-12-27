@@ -6,7 +6,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use ce_core::{Action, Button as Pad, Buttons};
+use ce_core::{Action, Button as Pad, Hands};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
@@ -59,8 +59,8 @@ struct Row {
 }
 
 const ROWS: [Row; 4] = [
-    Row { name: "Pointer speed", hint: "How fast the left stick moves the pointer", range: SPEED, get: |c| &mut c.pointer },
-    Row { name: "Scroll speed", hint: "How fast the right stick scrolls", range: SPEED, get: |c| &mut c.scroll },
+    Row { name: "Pointer speed", hint: "How fast the stick moves the pointer", range: SPEED, get: |c| &mut c.pointer },
+    Row { name: "Scroll speed", hint: "How fast pages move", range: SPEED, get: |c| &mut c.scroll },
     Row { name: "Slow speed", hint: "How fast the pointer goes when you slow it", range: PRECISE, get: |c| &mut c.precise },
     Row { name: "Stick dead zone", hint: "Raise it if the pointer drifts, or your hands shake", range: DEAD_ZONE, get: |c| &mut c.dead_zone },
 ];
@@ -101,6 +101,8 @@ fn says(action: Action) -> &'static str {
         Action::Launcher => "Start menu",
         Action::Keyboard => "Open the keyboard",
         Action::Slow => "Slow the pointer",
+        Action::ScrollUp => "Scroll up",
+        Action::ScrollDown => "Scroll down",
         Action::Up => "Arrow up",
         Action::Down => "Arrow down",
         Action::Left => "Arrow left",
@@ -118,7 +120,7 @@ pub enum Changing {
 
 pub struct SettingsWindow {
     path: PathBuf,
-    chosen: Chosen,
+    pub chosen: Chosen,
     sliders: Vec<Entity<SliderState>>,
     problem: Option<String>,
     pub changing: Option<Changing>,
@@ -185,13 +187,24 @@ impl SettingsWindow {
     }
 
     fn assign(&mut self, button: Pad, action: Action, cx: &mut Context<Self>) {
-        let mut buttons = Buttons::from_saved(&self.chosen.buttons);
+        let mut buttons = self.chosen.buttons();
         if !buttons.set(button, action) {
             self.kept = Some(format!("Nothing else clicks yet, so {} stays as it is. Choose another button to click first.", name(button)));
             return cx.notify();
         }
-        self.chosen.buttons = buttons.saved();
-        self.change(DPAD.iter().any(|d| d.0 == button).then_some(Changing::Dpad), cx);
+        self.chosen.set_buttons(&buttons);
+        self.change(self.above(button), cx);
+        self.save(cx);
+    }
+
+    /// Where a button's choices go back to.
+    fn above(&self, button: Pad) -> Option<Changing> {
+        (self.chosen.buttons().hands() == Hands::Both && DPAD.iter().any(|d| d.0 == button)).then_some(Changing::Dpad)
+    }
+
+    fn hold(&mut self, hands: Hands, cx: &mut Context<Self>) {
+        self.chosen.set_hands(hands);
+        self.change(None, cx);
         self.save(cx);
     }
 
@@ -209,28 +222,49 @@ impl SettingsWindow {
             .children(to.map(|_| div().text_color(quiet).text_xl().child("›")));
         let line = div().w_full().border_b_1().border_color(cx.theme().border);
         match to {
-            Some(to) => line.child(Button::new(label).ghost().w_full().h(px(40.0)).px_2().accessibility_label(format!("{label}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx)))),
-            None => line.child(inside.h(px(40.0)).px_2()),
+            Some(to) => line.child(Button::new(label).ghost().w_full().h(px(36.0)).px_2().accessibility_label(format!("{label}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx)))),
+            None => line.child(inside.h(px(36.0)).px_2()),
         }
         .into_any_element()
     }
 
     /// The right half: every button, or the choices for one.
     fn buttons(&self, cx: &mut Context<Self>) -> Div {
-        let chosen = Buttons::from_saved(&self.chosen.buttons);
+        let chosen = self.chosen.buttons();
         let heading = |s: String| div().text_xl().font_weight(FontWeight::BOLD).child(s);
         let one = |me: &Self, (button, label): (Pad, &'static str), cx: &mut Context<Self>| me.line(label, says(chosen.get(button)), Some(Changing::One(button)), cx);
         let back = |to: Option<Changing>, cx: &mut Context<Self>| Button::new("back").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx)));
         let side = div().flex().flex_col();
         match self.changing {
             None => {
-                let arrows = DPAD.iter().all(|d| !self.chosen.buttons.contains_key(&d.1["D-pad ".len()..]));
-                let mut lines = vec![self.line("Left stick", "Move the pointer", None, cx), self.line("Right stick", "Scroll", None, cx)];
-                lines.extend(BUTTONS.map(|b| one(self, b, cx)));
-                lines.push(self.line("D-pad", if arrows { "Arrow keys" } else { "Changed" }, Some(Changing::Dpad), cx));
-                lines.extend(PADDLES.map(|b| one(self, b, cx)));
-                lines.push(self.line("View + Menu", "Pause and resume", None, cx));
-                side.child(div().px_2().child(heading("What the buttons do".into()))).child(div().px_2().pb_2().text_color(cx.theme().muted_foreground).child("Choose one to change it.")).children(lines)
+                let hands = chosen.hands();
+                let quiet = cx.theme().muted_foreground;
+                let top = side.child(div().px_2().child(heading("What the buttons do".into()))).child(div().px_2().py_2().child(which_hands(hands, Self::hold, cx))).child(div().px_2().pb_1().text_color(quiet).child("Choose a button to change it."));
+                if hands == Hands::Both {
+                    let arrows = DPAD.iter().all(|d| !self.chosen.buttons.contains_key(&d.1["D-pad ".len()..]));
+                    let mut lines = vec![self.line("Left stick", "Move the pointer", None, cx), self.line("Right stick", "Scroll", None, cx)];
+                    lines.extend(BUTTONS.map(|b| one(self, b, cx)));
+                    lines.push(self.line("D-pad", if arrows { "Arrow keys" } else { "Changed" }, Some(Changing::Dpad), cx));
+                    lines.extend(PADDLES.map(|b| one(self, b, cx)));
+                    lines.push(self.line("View + Menu", "Pause and resume", None, cx));
+                    return top.children(lines);
+                }
+                let left = hands == Hands::Left;
+                let mut lines = vec![self.line(if left { "Left stick" } else { "Right stick" }, "Move the pointer", None, cx)];
+                lines.extend(BUTTONS.into_iter().chain(DPAD).chain(PADDLES).filter(|b| hands.reach(b.0)).map(|b| one(self, b, cx)));
+                lines.push(self.line(if left { "Hold View" } else { "Hold Menu" }, "Pause and resume", None, cx));
+                let [up, down, delete, enter] = if left { ["D-pad up", "D-pad down", "D-pad left", "D-pad right"] } else { ["Y", "A", "X", "B"] };
+                let typing = [
+                    (if left { "Left trigger" } else { "Right trigger" }, "Type the letter"),
+                    (if left { "LB" } else { "RB" }, "Space"),
+                    (delete, "Delete"),
+                    (enter, "Enter"),
+                    (down, "Next suggestion"),
+                    (up, "Previous suggestion"),
+                    (if left { "View" } else { "Menu" }, "Capitals. Hold to lock"),
+                ];
+                let typing: Vec<_> = typing.into_iter().map(|(b, does)| self.line(b, does, None, cx)).collect();
+                top.children(lines).child(div().px_2().pt_5().pb_1().child(heading("While you type".into()))).children(typing)
             }
             Some(Changing::Dpad) => side.gap_4().child(heading("D-pad".into())).child(div().children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
             Some(Changing::One(button)) => {
@@ -241,7 +275,7 @@ impl SettingsWindow {
                     b.on_click(cx.listener(move |me, _, _, cx| me.assign(button, action, cx)))
                 });
                 let choices: Vec<_> = choices.collect();
-                let to = DPAD.iter().any(|d| d.0 == button).then_some(Changing::Dpad);
+                let to = self.above(button);
                 let on_the_back = if button.is_paddle() { " button" } else { "" };
                 side.gap_4()
                     .child(heading(format!("{}{on_the_back}", name(button))))
@@ -311,7 +345,9 @@ impl Render for SettingsWindow {
             }
             me.suggest(first.suggest, cx);
             me.games(first.games, cx);
-            me.chosen.buttons = first.buttons;
+            // How it's held isn't a preference to lose.
+            first.hands = std::mem::take(&mut me.chosen.hands);
+            (me.chosen.hands, me.chosen.buttons, me.chosen.left_buttons, me.chosen.right_buttons) = (first.hands, first.buttons, first.left_buttons, first.right_buttons);
             me.change(None, cx);
             me.save(cx);
         }));
@@ -384,6 +420,20 @@ impl Render for SettingsWindow {
                     .child(buttons.w(px(360.0)).flex_none()),
             )
     }
+}
+
+/// Both, or one: here and in setup.
+pub fn which_hands<V: 'static>(now: Hands, set: fn(&mut V, Hands, &mut Context<V>), cx: &mut Context<V>) -> Div {
+    div().flex().gap_2().children(Hands::ALL.map(|(hands, id)| {
+        let says = match hands {
+            Hands::Both => "Both hands",
+            Hands::Left => "Left hand",
+            Hands::Right => "Right hand",
+        };
+        let b = Button::new(id).flex_1().h(BIG).label(says);
+        let b = if hands == now { b.primary().accessibility_label(format!("{says}, chosen")) } else { b.outline() };
+        b.on_click(cx.listener(move |me, _, _, cx| set(me, hands, cx)))
+    }))
 }
 
 /// Light or dark as the system is, with the icon's coral.
@@ -522,7 +572,7 @@ mod tests {
         click(cx, "D-pad up: Arrow up. Change");
         click(cx, "Escape");
         click(cx, "All Buttons");
-        let on = |b| Chosen::load(&path).settings().buttons.get(b);
+        let on = |b| Chosen::load(&path).buttons().get(b);
         assert_eq!((on(Pad::North), on(Pad::Up)), (Action::Keyboard, Action::Escape));
         // The last one that clicks stays.
         click(cx, "Right trigger: Click. Change");
@@ -530,6 +580,19 @@ mod tests {
         click(cx, "A: Click. Change");
         click(cx, "Nothing");
         assert_eq!((on(Pad::RightTrigger), on(Pad::South)), (Action::Nothing, Action::Click));
+        click(cx, "All Buttons");
+        // Each way of holding it keeps its own.
+        click(cx, "Left hand");
+        assert_eq!((on(Pad::LeftTrigger), on(Pad::South)), (Action::Click, Action::Nothing));
+        click(cx, "D-pad left: Go back. Change");
+        click(cx, "Escape");
+        assert_eq!(on(Pad::Left), Action::Escape);
+        click(cx, "Right hand");
+        assert_eq!(on(Pad::Left), Action::Nothing);
+        click(cx, "Left hand");
+        assert_eq!(on(Pad::Left), Action::Escape);
+        click(cx, "Both hands");
+        assert_eq!(on(Pad::North), Action::Keyboard);
         click(cx, "Reset to Defaults");
         assert_eq!(Chosen::load(&path), Chosen::default());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

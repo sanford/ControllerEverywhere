@@ -61,7 +61,7 @@ If a mouse is a challenge to control, a controller may suit you better. It may h
 Before you count on it:
 
 - **Typing is new,** and slower than a keyboard. Dictation works well alongside it.
-- **There are no layouts for one hand yet.** You can choose what every button does, but the pointer stays on the left stick and scrolling on the right.
+- **One-handed layouts are new,** and haven't been tried by people who need them. If that's you, please [tell us how it goes](https://github.com/sanford/ControllerEverywhere/issues).
 - **It hasn't been tried with adaptive controllers,** such as the Xbox Adaptive Controller.
 
 If something stops you from using it, please [open an issue](https://github.com/sanford/ControllerEverywhere/issues). It helps us decide what to build next.
@@ -100,6 +100,25 @@ These are the names on an Xbox controller. On a PlayStation or Switch controller
 
 On Windows, an Xbox Elite 2 connected by USB doesn't report its back buttons to the app yet.
 
+### With one hand
+
+Choose **Left hand** or **Right hand** in settings, or at the end of setup. Everything moves to that half of the controller, one press at a time. The other half does nothing, so it can rest on a leg or a table.
+
+| Left hand | Right hand | Does | While typing |
+|---|---|---|---|
+| Left stick | Right stick | Moves the pointer | Moves between letters |
+| LT | RT | Clicks. Hold to drag | Types the letter, or selects the word |
+| LB | RB | Right-clicks | Space |
+| D-pad up and down | Y and A | Scrolls | Moves along the suggestions |
+| D-pad left | X | Goes back | Deletes |
+| D-pad right | B | Enter | Enter |
+| View | Menu | Escape. Hold for a second to pause or resume | A capital, or a rarer symbol. Hold for caps lock |
+| Press the stick | Press the stick | Opens the keyboard | Closes it |
+| Upper back button | Upper back button | Clicks | Types the letter |
+| Lower back button | Lower back button | Opens the keyboard | Closes it |
+
+These can be changed too, and each way of holding the controller keeps its own changes.
+
 ### While you're typing
 
 Click into a text box, then press the left stick.
@@ -137,7 +156,7 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 
 ## What's next
 
-1. Layouts for one hand
+1. Choosing a button by pressing it on the controller
 2. Saying so when Steam is using the controller too
 3. Admin prompts on Windows
 4. Linux

@@ -15,7 +15,7 @@ fn main() {
 
     // One button being changed is only to look at.
     let one = Some(settings::Changing::One(ce_core::Button::North));
-    for (name, mode, changing) in [("docs/images/settings-light", ThemeMode::Light, None), ("docs/images/settings-dark", ThemeMode::Dark, None), ("target/settings-one", ThemeMode::Light, one)] {
+    for (name, mode, changing, hands) in [("docs/images/settings-light", ThemeMode::Light, None, "both"), ("docs/images/settings-dark", ThemeMode::Dark, None, "both"), ("target/settings-left", ThemeMode::Light, None, "left"), ("target/settings-right", ThemeMode::Dark, None, "right"), ("target/settings-one", ThemeMode::Light, one, "both")] {
         let text = platform::current_platform(true).text_system();
         let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(gpui_kit::assets::Assets), platform::current_headless_renderer);
         cx.update(|cx| {
@@ -27,6 +27,7 @@ fn main() {
                     let mut settings = settings::SettingsWindow::new("nowhere.json".into(), window, cx);
                     settings.at_login = Some(true);
                     settings.changing = changing;
+                    settings.chosen.hands = hands.into();
                     settings
                 });
                 cx.new(|cx| Root::new(view, window, cx))

@@ -93,6 +93,8 @@ pub struct Typing {
     pub words: Vec<String>,
     /// What's lit above, in place of a letter: the word as typed, then `words`.
     pub chosen: Option<usize>,
+    /// Whose buttons to name.
+    pub hands: crate::Hands,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,6 +429,7 @@ impl Keys {
             done: self.done.is_some(),
             words: self.words.clone(),
             chosen: self.chosen,
+            hands: Default::default(),
         }
     }
 }

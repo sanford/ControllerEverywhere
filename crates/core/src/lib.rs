@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use buttons::Does;
-pub use buttons::{Action, Buttons};
+pub use buttons::{Action, Buttons, Hands};
 use dpad::Dpad;
 use keys::{Keys, Way};
 pub use keys::{COLUMNS, Click, NUMBERS, ROWS, SYMBOLS, Typing, WORDS, key};
@@ -173,6 +173,15 @@ struct Pad {
     shoved: bool,
     /// Nor does it scroll until it rests.
     settling: bool,
+    /// With one hand, when the button that pauses went down.
+    pausing: Option<Duration>,
+}
+
+impl Pad {
+    /// The stick that moves the pointer, and the light on the keyboard.
+    fn points(&self, hands: Hands) -> (f32, f32) {
+        if hands == Hands::Right { self.right } else { self.left }
+    }
 }
 
 #[derive(Default)]
@@ -190,9 +199,14 @@ pub struct Engine {
     capitals_clicked: bool,
     /// Where the keyboard was told to go: across, then down.
     shoves: Vec<(i8, i8)>,
+    /// Since when a button has been scrolling.
+    scrolling: Option<Duration>,
     last: Duration,
     out: Vec<Out>,
 }
+
+/// With one hand, how long its button is held to pause.
+const TO_PAUSE: Duration = Duration::from_secs(1);
 
 fn tilt(v: (f32, f32), dead: f32) -> (f32, f32, f32) {
     let m = v.0.hypot(v.1);
@@ -227,7 +241,7 @@ impl Engine {
 
     /// What to show of the keyboard, while it's open.
     pub fn typing(&self) -> Option<Typing> {
-        self.typing.as_ref().map(|(_, keys)| keys.show())
+        self.typing.as_ref().map(|(_, keys)| Typing { hands: self.settings.buttons.hands(), ..keys.show() })
     }
 
     /// Whether what's being typed into is private, a password box for one.
@@ -259,6 +273,7 @@ impl Engine {
     pub fn busy(&self) -> bool {
         let dead = self.settings.dead_zone;
         self.repeat.is_some()
+            || self.scrolling.is_some()
             || self.pads.values().any(|p| p.dpad.waiting() || (!self.paused && (p.left.0.hypot(p.left.1) > dead || p.right.0.hypot(p.right.1) > dead)))
     }
 
@@ -358,6 +373,11 @@ impl Engine {
             return self.pause(!self.paused, Some(pad));
         }
         let spent = !down && p.spent.remove(&button);
+        let hands = self.settings.buttons.hands();
+        if hands.pauses() == Some(button) {
+            // Capitals, while typing, and holding it locks them.
+            p.pausing = (down && self.typing.as_ref().is_none_or(|t| t.0 != pad)).then_some(now);
+        }
         if !down {
             self.let_go(pad, button);
         }
@@ -375,6 +395,25 @@ impl Engine {
                 _ => None,
             };
             let action = self.settings.buttons.get(button);
+            let one = if hands == Hands::Both { None } else { hands.as_left(button).filter(|b| !b.is_paddle()) };
+            if let Some(button_there) = one {
+                match button_there {
+                    Button::LeftTrigger if down => keys.press(&mut self.out),
+                    Button::LeftShoulder if down => keys.space(&mut self.out),
+                    Button::Up if down => keys.along(false),
+                    Button::Down if down => keys.along(true),
+                    Button::Left if down => self.erase(pad, button, now),
+                    Button::Right if down => keys.enter(&mut self.out),
+                    Button::Back => keys.shift(down, now),
+                    Button::LeftStick if down && action == Action::Keyboard => self.stop_typing(),
+                    _ => {}
+                }
+                return;
+            }
+            // The other half, resting on something.
+            if hands != Hands::Both && !button.is_paddle() {
+                return;
+            }
             match button {
                 _ if way.is_some() => way.into_iter().for_each(|w| keys.dpad(w, down, now)),
                 Button::South if down => keys.press(&mut self.out),
@@ -422,6 +461,7 @@ impl Engine {
             // Pressing a stick pushes it a little too.
             if let Some(p) = self.pads.get_mut(&pad) {
                 p.resting = true;
+                p.pausing = None;
             }
         }
     }
@@ -533,7 +573,19 @@ impl Engine {
         for pad in self.pads.keys().copied().collect::<Vec<_>>() {
             self.dpad(pad, now);
         }
+        for (id, p) in &mut self.pads {
+            if let (Some(since), Some(button)) = (p.pausing, self.settings.buttons.hands().pauses())
+                && now.saturating_sub(since) >= TO_PAUSE
+            {
+                p.pausing = None;
+                p.spent.insert(button);
+                let id = *id;
+                self.pause(!self.paused, Some(id));
+                break;
+            }
+        }
         if self.paused {
+            self.scrolling = None;
             return;
         }
         if let Some((what, at)) = self.repeat
@@ -548,6 +600,7 @@ impl Engine {
             self.repeat = Some((what, now + self.settings.repeat_every));
         }
         let s = &self.settings;
+        let hands = s.buttons.hands();
         for p in self.pads.values_mut() {
             p.resting &= p.left.0.hypot(p.left.1).max(p.right.0.hypot(p.right.1)) > s.dead_zone;
         }
@@ -555,8 +608,8 @@ impl Engine {
             && let Some(p) = self.pads.get_mut(pad)
         {
             keys.shift.tick(now);
-            keys.aim(if p.resting { (0.0, 0.0) } else { p.left }, s.dead_zone, now);
-            let holding = p.down.contains(&Button::Back) && !p.down.contains(&Button::Start);
+            keys.aim(if p.resting { (0.0, 0.0) } else { p.points(hands) }, s.dead_zone, now);
+            let holding = hands == Hands::Both && p.down.contains(&Button::Back) && !p.down.contains(&Button::Start);
             keys.holding(holding, now);
             let (x, y) = p.right;
             let far = x.hypot(y);
@@ -587,8 +640,8 @@ impl Engine {
         let most = |of: &dyn Fn(PadId, &Pad) -> (f32, f32)| {
             self.pads.iter().map(|(id, p)| (tilt(of(*id, p), s.dead_zone), slowed(p))).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
         };
-        let ((x, y, t), slow) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.left });
-        let ((sx, sy, st), _) = most(&|_, p| if p.resting || p.settling { (0.0, 0.0) } else { p.right });
+        let ((x, y, t), slow) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.points(hands) });
+        let ((sx, sy, st), _) = most(&|_, p| if p.resting || p.settling || hands != Hands::Both { (0.0, 0.0) } else { p.right });
         if t > 0.0 {
             // Fine near the middle, quick at the edge, quicker if it stays there.
             let since = if t > 0.95 && slow == 0.0 { Some(*self.all_the_way.get_or_insert(now)) } else { None };
@@ -604,6 +657,17 @@ impl Engine {
             let (sx, sy) = if sx.abs() < sy.abs() * 0.5 { (0.0, sy) } else if sy.abs() < sx.abs() * 0.5 { (sx, 0.0) } else { (sx, sy) };
             let v = s.scroll_speed * st * st;
             self.out.push(Out::Scroll { dx: sx * v * dt, dy: sy * v * dt });
+        }
+        // While typing, only the back buttons still scroll.
+        let scrolls = |a: Action| self.pads.iter().any(|(id, p)| p.down.iter().any(|b| s.buttons.get(*b) == a && !p.spent.contains(b) && (typing != Some(*id) || b.is_paddle())));
+        let way = f32::from(scrolls(Action::ScrollDown)) - f32::from(scrolls(Action::ScrollUp));
+        if way == 0.0 {
+            self.scrolling = None;
+        } else {
+            // A tap moves a little, and holding gets quicker.
+            let since = *self.scrolling.get_or_insert(now);
+            let v = s.scroll_speed * (0.25 + 0.5 * (now.saturating_sub(since).as_secs_f32() / 1.5).min(1.0));
+            self.out.push(Out::Scroll { dx: 0.0, dy: way * v * dt });
         }
     }
 }

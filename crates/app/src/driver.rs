@@ -3,7 +3,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use ce_core::{Engine, Hold, Input, Out};
+use ce_core::{Engine, Hands, Hold, Input, Out};
 use ce_input::Controllers;
 use ce_platform::{Focus, Output, Quiet};
 
@@ -22,6 +22,7 @@ pub struct Status {
     /// What it paused for by itself.
     pub game: Option<String>,
     pub pads: Vec<String>,
+    pub hands: Hands,
     pub problem: Option<String>,
 }
 
@@ -139,7 +140,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
                 deaf = !listens && ce_platform::steam_controller();
             }
         }
-        let status = Status { allowed, deaf, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), problem: None };
+        let status = Status { allowed, deaf, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), hands: engine.settings.buttons.hands(), problem: None };
         if said.as_ref() != Some(&status) {
             // Windows gets its own controller navigation back whenever we're not driving.
             quiet.set(!status.paused && !status.pads.is_empty());

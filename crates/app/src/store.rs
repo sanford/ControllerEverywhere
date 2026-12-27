@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ce_core::{Buttons, Hands};
 use serde::{Deserialize, Serialize};
 
 /// All in percent, as the settings window shows them.
@@ -20,13 +21,18 @@ pub struct Chosen {
     pub suggest: bool,
     /// Pause by itself while a game is in front.
     pub games: bool,
-    /// Those that have been changed, and to what.
+    /// Which hold the controller: both, left or right.
+    pub hands: String,
+    /// The buttons that have been changed, and to what. Each way of holding it
+    /// keeps its own.
     pub buttons: BTreeMap<String, String>,
+    pub left_buttons: BTreeMap<String, String>,
+    pub right_buttons: BTreeMap<String, String>,
 }
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true, games: true, buttons: BTreeMap::new() }
+        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true, games: true, hands: "both".into(), buttons: BTreeMap::new(), left_buttons: BTreeMap::new(), right_buttons: BTreeMap::new() }
     }
 }
 
@@ -47,9 +53,33 @@ impl Chosen {
             precise: within(self.precise, PRECISE),
             dead_zone: within(self.dead_zone, DEAD_ZONE),
             suggest: self.suggest,
-            buttons: ce_core::Buttons::from_saved(&self.buttons),
+            buttons: self.buttons(),
             ..d
         }
+    }
+
+    pub fn buttons(&self) -> Buttons {
+        let hands = Hands::ALL.iter().find(|h| h.1 == self.hands).map_or(Hands::Both, |h| h.0);
+        Buttons::from_saved(
+            hands,
+            match hands {
+                Hands::Both => &self.buttons,
+                Hands::Left => &self.left_buttons,
+                Hands::Right => &self.right_buttons,
+            },
+        )
+    }
+
+    pub fn set_buttons(&mut self, buttons: &Buttons) {
+        *match buttons.hands() {
+            Hands::Both => &mut self.buttons,
+            Hands::Left => &mut self.left_buttons,
+            Hands::Right => &mut self.right_buttons,
+        } = buttons.saved();
+    }
+
+    pub fn set_hands(&mut self, hands: Hands) {
+        self.hands = Hands::ALL.iter().find(|h| h.0 == hands).map_or("both", |h| h.1).into();
     }
 
     /// The defaults if there's no file yet, or it can't be read.

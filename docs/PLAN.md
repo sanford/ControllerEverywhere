@@ -293,6 +293,8 @@ Known limit to document: software that can create a virtual controller could sti
 1. **Back buttons work on the desktop** (built 2026-12-27, not yet tried by hand)**.** To start with: the upper two are left and right click, and the lower two open the keyboard and press Enter. While typing they're the letter, a space, close and Enter.
 2. **Every button can be changed**, back buttons included (built 2026-12-27: choose it in settings, then choose an action. Still to do: choosing it by pressing it on the controller). There's always a way to pause and to reach settings, whatever's been changed.
 
+3. **One-handed layouts** (built 2026-12-27, not yet tried by hand). Left and right are the same layout by position, one press at a time, and the other half does nothing. To find out from people who need it: whether pressing the stick to open the keyboard is too much of a challenge, and whether holding View or Menu for a second gets in the way in games.
+
 - Fully usable with a controller, from the couch
 - Press a button on the controller to select it, then choose an action by name and category
 - Try changes live, with undo

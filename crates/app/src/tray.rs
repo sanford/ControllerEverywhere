@@ -3,12 +3,15 @@
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+use ce_core::Hands;
+
 use crate::driver::Status;
 
 pub struct Tray {
     icon: TrayIcon,
     line: MenuItem,
     pause: MenuItem,
+    hint: MenuItem,
 }
 
 pub enum Chosen {
@@ -56,16 +59,24 @@ fn says(s: &Status) -> String {
     }
 }
 
+fn hint(hands: Hands) -> &'static str {
+    match hands {
+        Hands::Both => "View + Menu pauses and resumes",
+        Hands::Left => "Hold View to pause and resume",
+        Hands::Right => "Hold Menu to pause and resume",
+    }
+}
+
 impl Tray {
     /// On the main thread, once the app is running.
     pub fn new(chosen: impl Fn(Chosen) + Clone + Send + Sync + 'static) -> Result<Self, String> {
         let s = Status { allowed: true, ..Default::default() };
         let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit ControllerEverywhere", true, None));
         let settings = MenuItem::new("Settings…", true, None);
-        let hint = MenuItem::new("View + Menu pauses and resumes", false, None);
+        let how = MenuItem::new(hint(s.hands), false, None);
         let version = MenuItem::new(concat!("Version ", env!("CARGO_PKG_VERSION")), false, None);
         let menu = Menu::new();
-        menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &version, &quit]).map_err(|e| e.to_string())?;
+        menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &how, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &version, &quit]).map_err(|e| e.to_string())?;
         let (line_id, pause_id, settings_id, quit_id) = (line.id().clone(), pause.id().clone(), settings.id().clone(), quit.id().clone());
         // On Windows a click opens settings and a right-click the menu. On a
         // Mac either opens the menu, as menu bar icons do.
@@ -88,7 +99,7 @@ impl Tray {
             }
         }));
         let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(menu_on_click).with_icon(picture(&s)).with_icon_as_template(true).with_tooltip("ControllerEverywhere").build().map_err(|e| e.to_string())?;
-        Ok(Self { icon, line, pause })
+        Ok(Self { icon, line, pause, hint: how })
     }
 
     pub fn show(&self, s: &Status) {
@@ -96,6 +107,7 @@ impl Tray {
         self.line.set_text(&says);
         self.line.set_enabled(s.needs());
         self.pause.set_text(if s.paused { "Resume" } else { "Pause" });
+        self.hint.set_text(hint(s.hands));
         // Windows cuts a longer one off at 127.
         let tip: String = format!("ControllerEverywhere\n{says}").chars().take(120).collect();
         let _ = self.icon.set_tooltip(Some(tip));

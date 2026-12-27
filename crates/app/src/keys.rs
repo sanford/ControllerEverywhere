@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-use ce_core::{COLUMNS, Click, NUMBERS, ROWS, Typing, WORDS, key};
+use ce_core::{COLUMNS, Click, Hands, NUMBERS, ROWS, Typing, WORDS, key};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -243,7 +243,7 @@ fn from_show(line: &str) -> Option<Show> {
 /// Words have no tabs in them.
 fn to_line(t: &Typing) -> String {
     let b = |b: bool| b as usize;
-    let mut line = format!("{} {} {} {} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.moving), b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), b(t.off), b(t.done), t.chosen.unwrap_or(WORDS + 1), t.word);
+    let mut line = format!("{} {} {} {} {} {} {} {} {} {} {} {}\t{}", t.row, t.column, b(t.moving), b(t.capitals), b(t.more), b(t.locked), t.typed, b(t.private), b(t.off), b(t.done), t.chosen.unwrap_or(WORDS + 1), Hands::ALL.iter().position(|h| h.0 == t.hands).unwrap_or(0), t.word);
     for w in &t.words {
         line += "\t";
         line += w;
@@ -254,10 +254,10 @@ fn to_line(t: &Typing) -> String {
 fn from_line(line: &str) -> Option<Typing> {
     let mut parts = line.split('\t');
     let n: Vec<usize> = parts.next()?.split(' ').map(|w| w.parse().ok()).collect::<Option<_>>()?;
-    let &[row, column, moving, capitals, more, locked, typed, private, off, done, chosen] = &n[..] else { return None };
+    let &[row, column, moving, capitals, more, locked, typed, private, off, done, chosen, hands] = &n[..] else { return None };
     let (word, words) = (parts.next()?.into(), parts.map(String::from).collect::<Vec<_>>());
     let chosen = Some(chosen).filter(|c| *c <= words.len());
-    Some(Typing { row, column, moving: moving != 0, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, off: off != 0, done: done != 0, word, words, chosen })
+    Some(Typing { row, column, moving: moving != 0, capitals: capitals != 0, more: more != 0, locked: locked != 0, typed: typed as u32, private: private != 0, off: off != 0, done: done != 0, word, words, chosen, hands: Hands::ALL.get(hands)?.0 })
 }
 
 /// On a screen 1080 high.
@@ -485,7 +485,9 @@ impl Render for Board {
                 );
             }
         }
-        for (i, name) in ["LT", "RT"].into_iter().enumerate() {
+        // With one hand the triggers have other jobs, and it's a few steps down.
+        let jumps: &[_] = if t.hands == Hands::Both { &["LT", "RT"] } else { &[] };
+        for (i, name) in jumps.iter().copied().enumerate() {
             let y = TOP + DOWN * (NUMBERS + i) as f32;
             root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(shoulder(s, name, Click::Jump(NUMBERS + i))));
         }
@@ -528,8 +530,13 @@ impl Render for Board {
             // As the button comes up, or that would land on whatever is behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, _| say(Said::Click(Click::Close)));
+        let (before, after) = match t.hands {
+            Hands::Both => ("LB", "RB"),
+            Hands::Left => ("↑", "↓"),
+            Hands::Right => ("Y", "A"),
+        };
         root = root.child(close).child(
-            div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, "LB", Click::Along(false))).child(words).child(shoulder(s, "RB", Click::Along(true))),
+            div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, before, Click::Along(false))).child(words).child(shoulder(s, after, Click::Along(true))),
         );
         let hint = |name, color, does: &'static str| {
             div().id(does).h(px(36.0 * s)).px(px(10.0 * s)).rounded(px(12.0 * s)).hover(|d| d.bg(faint(0.14)).text_color(rgb(WHITE))).flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(div().font_weight(FontWeight::MEDIUM).child(does))
@@ -541,9 +548,24 @@ impl Render for Board {
             return root.child(div().absolute().bottom(px(8.0 * s)).w_full().h(px(36.0 * s)).flex().items_center().justify_center().gap(px(14.0 * s)).text_size(px(17.0 * s)).child("Push the right stick to move the keyboard").children(ways));
         }
         let capitals = if t.locked { "Caps lock" } else { "Capitals" };
+        let types = if t.chosen.is_some() { "Select" } else { "Type" };
+        let hints = div().absolute().bottom(px(8.0 * s)).w_full().flex().justify_center().gap(px(4.0 * s)).text_size(px(17.0 * s)).text_color(faint(0.85));
+        if t.hands != Hands::Both {
+            let left = t.hands == Hands::Left;
+            let [trigger, bumper, shift, stick] = if left { ["LT", "LB", "View", "Press stick"] } else { ["RT", "RB", "Menu", "Press stick"] };
+            let (delete, enter) = if left { (("←", QUIET), ("→", QUIET)) } else { (("X", (0x2f7de1, WHITE)), ("B", (0xd93a3a, WHITE))) };
+            return root.child(hints.children([
+                press(hint(trigger, QUIET, types), Click::Press),
+                press(hint(delete.0, delete.1, "Delete"), Click::Delete(true)),
+                press(hint(bumper, QUIET, "Space"), Click::Space),
+                press(hint(enter.0, enter.1, "Enter"), Click::Enter),
+                press(hint(shift, QUIET, capitals).when(t.capitals, |d| d.text_color(rgb(CORAL))), Click::Capitals(true)),
+                hint(stick, QUIET, "Close").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Close))),
+            ]));
+        }
         root.child(
-            div().absolute().bottom(px(8.0 * s)).w_full().flex().justify_center().gap(px(4.0 * s)).text_size(px(17.0 * s)).text_color(faint(0.85)).children([
-                press(hint("A", (0x2f9e44, WHITE), if t.chosen.is_some() { "Select" } else { "Type" }), Click::Press),
+            hints.children([
+                press(hint("A", (0x2f9e44, WHITE), types), Click::Press),
                 // These two can be held: the app sees the mouse button come up.
                 press(hint("X", (0x2f7de1, WHITE), "Delete"), Click::Delete(true)),
                 press(hint("Y", (0xf6b91a, GLASS), "Space"), Click::Space),
@@ -696,7 +718,7 @@ mod tests {
     fn what_to_show_survives_the_pipe() {
         let words = vec!["the".into(), "I'm".into()];
         for (word, words, chosen) in [("th", words.clone(), None), ("th", words.clone(), Some(0)), ("th", words, Some(2)), ("a@b", vec![], Some(0)), ("", vec![], None)] {
-            let t = Typing { row: 3, column: 12, moving: true, capitals: true, more: false, locked: true, typed: 12, private: false, off: true, done: true, word: word.into(), words, chosen };
+            let t = Typing { row: 3, column: 12, moving: true, capitals: true, more: false, locked: true, typed: 12, private: false, off: true, done: true, word: word.into(), words, chosen, hands: ce_core::Hands::Right };
             let s = Show { typing: t, spot: Spot(2, 1), screen: (-300, 40) };
             assert_eq!(from_show(&show_line(&s)), Some(s));
         }
