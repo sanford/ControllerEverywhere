@@ -276,7 +276,8 @@ impl SettingsWindow {
         self.save(cx);
     }
 
-    /// One line of a list. Pressed, it goes `to` somewhere.
+    /// One line of a list. Pressed, it goes `to` somewhere. If it only says
+    /// something, it's closer to its neighbors, quieter and has no line under it.
     fn line(&self, label: &'static str, does: &'static str, to: Option<Changing>, cx: &mut Context<Self>) -> AnyElement {
         let quiet = cx.theme().muted_foreground;
         let inside = div()
@@ -286,15 +287,15 @@ impl SettingsWindow {
             .gap_2()
             .text_base()
             .child(badges(1.1, label).w(px(150.0)).flex_none())
-            .child(div().flex_1().font_weight(FontWeight::NORMAL).text_color(quiet).child(does))
+            .child(div().flex_1().font_weight(FontWeight::NORMAL).when(to.is_none(), |d| d.text_color(quiet)).child(does))
             .children(to.map(|_| div().text_color(quiet).text_xl().child("›")));
-        let line = div().w_full().border_b_1().border_color(cx.theme().border);
+        let line = div().w_full();
         match to {
             Some(to) => {
                 let back = if matches!(to, Changing::One(b) if b.is_paddle()) { " back button" } else { "" };
-                line.child(self.jumps.to(Button::new(label).ghost().w_full().h(BIG).px_2().accessibility_label(format!("{label}{back}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx)))))
+                line.border_b_1().border_color(cx.theme().border).child(self.jumps.to(Button::new(label).ghost().w_full().h(BIG).px_2().accessibility_label(format!("{label}{back}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx)))))
             }
-            None => line.child(inside.h(BIG).px_2()),
+            None => line.child(inside.h(px(38.0)).px_2()),
         }
         .into_any_element()
     }
@@ -315,31 +316,34 @@ impl SettingsWindow {
             None => {
                 let hands = chosen.hands();
                 let list = |of: &[(Pad, &'static str)], cx: &mut Context<Self>| -> Vec<_> { of.iter().filter(|b| hands.reach(b.0)).map(|b| one(self, *b, cx)).collect() };
+                let title = |says: &'static str| div().px_2().pt_5().pb_1().text_lg().font_weight(FontWeight::BOLD).child(says).into_any_element();
                 let (sticks, rest) = BUTTONS.split_at(8);
                 let (mut left, mut right) = (Vec::new(), Vec::new());
                 match hands {
                     Hands::Both => {
                         let arrows = DPAD.iter().all(|d| !self.chosen.buttons.contains_key(&d.1["D-pad ".len()..]));
-                        left.extend([self.line("Left stick", "Move the pointer", None, cx), self.line("Right stick", "Scroll", None, cx)]);
                         left.extend(list(sticks, cx));
+                        left.push(title("Always the same"));
+                        left.extend([("Left stick", "Move the pointer"), ("Right stick", "Scroll"), ("View + Menu", "Pause and resume")].map(|(b, does)| self.line(b, does, None, cx)));
                         right.extend(list(rest, cx));
                         right.push(self.line("D-pad", if arrows { "Arrow keys" } else { "Changed" }, Some(Changing::Dpad), cx));
-                        right.push(self.line("View + Menu", "Pause and resume", None, cx));
                     }
                     Hands::Left => {
-                        left.push(self.line("Left stick", "Move the pointer", None, cx));
                         left.extend(list(&BUTTONS, cx));
+                        left.push(title("Always the same"));
+                        left.push(self.line("Left stick", "Move the pointer", None, cx));
                         left.push(self.line("Hold View", "Pause and resume", None, cx));
                         right.extend(list(&DPAD, cx));
                     }
                     Hands::Right => {
-                        left.push(self.line("Right stick", "Move the pointer", None, cx));
                         left.extend(list(&BUTTONS[..4], cx));
+                        left.push(title("Always the same"));
+                        left.push(self.line("Right stick", "Move the pointer", None, cx));
+                        left.push(self.line("Hold Menu", "Pause and resume", None, cx));
                         right.extend(list(&BUTTONS[4..], cx));
-                        right.push(self.line("Hold Menu", "Pause and resume", None, cx));
                     }
                 }
-                right.push(div().px_2().pt_5().pb_1().text_lg().font_weight(FontWeight::BOLD).child("On the back, if it has them").into_any_element());
+                right.push(title("On the back, if it has them"));
                 right.extend(list(&PADDLES, cx));
                 let reset = Button::new("reset-buttons").outline().h(BIG).px_5().label("Reset Buttons").on_click(cx.listener(|me, _, _, cx| {
                     let hands = me.chosen.buttons().hands();
@@ -347,11 +351,11 @@ impl SettingsWindow {
                     me.change(None, cx);
                     me.save(cx);
                 }));
+                right.push(div().pt_4().flex().justify_end().child(self.jumps.to(reset)).into_any_element());
                 page.child(heading("I hold the controller with"))
                     .child(which_hands(hands, Self::hold, &self.jumps, cx))
                     .child(div().text_color(quiet).child("Choose a button to change what it does."))
                     .child(columns(left, right))
-                    .child(div().flex().justify_end().child(self.jumps.to(reset)))
             }
             Some(Changing::Dpad) => page.child(back(None, cx)).child(badges(1.6, "D-pad")).child(div().w(px(340.0)).children(DPAD.map(|b| one(self, b, cx)))),
             Some(Changing::One(button)) => {
