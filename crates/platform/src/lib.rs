@@ -10,10 +10,6 @@ mod windows;
 use windows as os;
 
 mod login;
-#[cfg(target_os = "macos")]
-mod drag;
-#[cfg(target_os = "macos")]
-pub use drag::drag_app;
 pub use login::{start_at_login, starts_at_login};
 
 /// Where something is on its own screen, and the part of that screen there is to
@@ -58,6 +54,4 @@ pub enum Permission {
     InputMonitoring,
 }
 
-#[cfg(windows)]
-pub use os::drag_app;
 pub use os::{Focus, Output, Quiet, SingleInstance, adds_by_hand, allowed, ask_permission, detach, end_other, float, front, game_folders, let_front, may_listen, mouse_down, move_window, near, near_pointer, open_privacy, prepare, release, running, set_beside, started, stay_responsive};

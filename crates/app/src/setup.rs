@@ -6,9 +6,10 @@
 //! beside it. macOS tells no one when that list changes, so it's looked at again
 //! every second.
 //!
-//! macOS 27.3 never adds an app like ours to the Accessibility list by itself, so
-//! the guide says how. A button there may already offer it, having seen it ask;
-//! if not, its icon can be dragged in from here.
+//! macOS 27.3 never adds an app like ours to the Accessibility list by itself, and
+//! takes no app dragged into it, from Finder either. Its + button offers those that
+//! asked lately. Then come five warnings to press OK on, which the guide says to
+//! expect.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,7 +31,7 @@ const PRIVACY: &str = "https://www.controllereverywhere.com/privacy";
 const SOURCE: &str = "https://github.com/sanford/ControllerEverywhere";
 pub const SIZE: (f32, f32) = (880.0, 600.0);
 /// As the guide beside System Settings.
-pub const SMALL: (f32, f32) = (400.0, 716.0);
+pub const SMALL: (f32, f32) = (400.0, 804.0);
 const INK: u32 = 0x17181C;
 const CORAL: u32 = 0xFF6B4A;
 
@@ -67,8 +68,6 @@ pub struct Setup {
     by_hand: bool,
     /// Our window, where there's a real one.
     view: Option<*mut std::ffi::c_void>,
-    /// The mouse went down on the icon to drag, and hasn't moved yet.
-    held: std::rc::Rc<std::cell::Cell<bool>>,
     problem: Option<String>,
     icon: std::sync::Arc<Image>,
     /// For on coral.
@@ -121,7 +120,6 @@ impl Setup {
             guide: None,
             by_hand: ce_platform::adds_by_hand(),
             view: view(window),
-            held: Default::default(),
             problem: None,
             icon: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec())),
             name: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/logo/name-white.svg").to_vec())),
@@ -377,38 +375,16 @@ impl Setup {
             .child(div().w(px(40.0)).h(px(24.0)).p(px(2.0)).flex().justify_end().rounded_full().bg(rgb(0x0A7AFF)).child(div().size(px(20.0)).rounded_full().bg(white())))
     }
 
-    fn drag(&self) -> Option<impl IntoElement + use<>> {
-        // Drawn from a debug build too, for pictures.
-        let app = bundle().or_else(|| std::env::current_exe().ok().filter(|_| cfg!(debug_assertions)))?;
-        let (icon, view) = (self.icon.clone(), self.view);
-        let held = self.held.clone();
-        let grabbed = held.clone();
-        Some(
-            div()
-                .id("drag")
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .rounded_lg()
-                .border_1()
-                .border_dashed()
-                .border_color(rgb(0x9A9DA3))
-                .cursor_grab()
-                .child(img(icon.clone()).size(px(40.0)).flex_none())
-                .child(div().flex_1().min_w_0().text_sm().child("Not in that menu? Drag this icon into the list."))
-                .on_mouse_down(MouseButton::Left, move |_, _, _| held.set(true))
-                .on_mouse_move(move |e, _, _| {
-                    if e.pressed_button == Some(MouseButton::Left)
-                        && grabbed.replace(false)
-                        && let Some(view) = view
-                    {
-                        // SAFETY: our own window, open while it's being drawn, on its thread.
-                        unsafe { ce_platform::drag_app(view, &app, 48.0) };
-                    }
-                }),
-        )
+    /// The menu under +, with the line to choose.
+    fn menu(&self) -> Div {
+        let line = || div().px_3().py_1().text_sm();
+        div()
+            .py_1()
+            .rounded_lg()
+            .bg(rgb(0xF1F2F4))
+            .child(line().child("Choose App…"))
+            .child(line().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x5B5F66)).child("Recently Requested"))
+            .child(line().mx_1().px_2().flex().items_center().gap_2().rounded_md().bg(rgb(0x0A64D8)).text_color(white()).child(img(self.icon.clone()).size(px(20.0)).flex_none()).child("ControllerEverywhere"))
     }
 
     fn guide(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -422,10 +398,10 @@ impl Setup {
         };
         let steps = if accessibility && self.by_hand {
             vec![
-                step(1, "Press + under the list, then choose ControllerEverywhere.", self.drag().map(|d| d.into_any_element())),
-                step(2, "Choose Override System Protections. Choose Apps isn't enough.", None),
-                step(3, "Press each OK, then Allow System & App Protection Override.", None),
-                step(4, "Make sure its switch is on.", Some(self.picture().into_any_element())),
+                step(1, "Press + under the list, then choose ControllerEverywhere.", Some(self.menu().into_any_element())),
+                step(2, "Press Override System Protections.", None),
+                step(3, "A stop sign lists five warnings. Press OK on each.", Some(div().text_sm().text_color(rgb(0x5B5F66)).child("This permission covers a lot. ControllerEverywhere uses it only to move the pointer, click, scroll and type.").into_any_element())),
+                step(4, "Press Allow System & App Protection Override. Its switch should be on:", Some(self.picture().into_any_element())),
             ]
         } else {
             vec![step(1, "Find ControllerEverywhere in the list.", None), step(2, "Turn on its switch.", Some(self.picture().into_any_element()))]

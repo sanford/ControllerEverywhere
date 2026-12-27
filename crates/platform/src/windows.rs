@@ -483,13 +483,6 @@ pub fn adds_by_hand() -> bool {
 ///
 /// # Safety
 /// None needed here.
-pub unsafe fn drag_app(_: *mut std::ffi::c_void, _: &std::path::Path, _: f64) -> bool {
-    false
-}
-/// Nor this.
-///
-/// # Safety
-/// None needed here.
 pub unsafe fn set_beside(_: *mut std::ffi::c_void, _: (f32, f32), _: bool) {}
 
 /// Before anything else: real pixels, on every screen.
