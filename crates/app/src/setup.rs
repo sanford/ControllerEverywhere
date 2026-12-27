@@ -36,7 +36,7 @@ const PRIVACY: &str = "https://www.controllereverywhere.com/privacy";
 const SOURCE: &str = "https://github.com/sanford/ControllerEverywhere";
 pub const SIZE: (f32, f32) = (880.0, 600.0);
 /// As the guide beside System Settings.
-pub const SMALL: (f32, f32) = (400.0, 740.0);
+pub const SMALL: (f32, f32) = (400.0, 766.0);
 const INK: u32 = 0x17181C;
 const CORAL: u32 = 0xFF6B4A;
 
@@ -308,8 +308,8 @@ impl Setup {
                             cx.notify();
                         })))
                 });
-                let icon = if cfg!(target_os = "macos") { "Its icon in the menu bar has settings and every button." } else { "Its icon near the clock has settings and every button." };
-                body.child(heading("✓ You're ready")).child(lead("Push the left stick, and the pointer moves.")).child(lead(icon)).children(login)
+                let icon = if cfg!(target_os = "macos") { "To change settings or see what each button does, click the controller icon in the menu bar." } else { "To change settings or see what each button does, click the controller icon near the clock." };
+                body.child(heading("✓ You're ready")).child(lead("The left stick should now let you move the pointer.")).child(lead(icon)).children(login)
             }
         }
     }
@@ -427,7 +427,7 @@ impl Setup {
             vec![
                 step(1, "Press + under the list, then choose ControllerEverywhere.", Some(self.menu().into_any_element())),
                 step(2, "Press Override System Protections.", None),
-                step(3, "A stop sign lists five warnings. Press OK on each.", Some(div().text_sm().text_color(rgb(0x5B5F66)).child("This permission covers a lot. ControllerEverywhere uses it only to move the pointer, click, scroll and type.").into_any_element())),
+                step(3, "A stop sign lists five warnings. Press OK on each.", Some(div().text_sm().text_color(rgb(0x5B5F66)).child("macOS shows the same warnings for any app that asks for this. ControllerEverywhere never looks at your photos, messages or browsing.").into_any_element())),
                 step(4, "Press Allow System & App Protection Override.", None),
             ]
         } else {
