@@ -31,7 +31,7 @@ const PRIVACY: &str = "https://www.controllereverywhere.com/privacy";
 const SOURCE: &str = "https://github.com/sanford/ControllerEverywhere";
 pub const SIZE: (f32, f32) = (880.0, 600.0);
 /// As the guide beside System Settings.
-pub const SMALL: (f32, f32) = (400.0, 804.0);
+pub const SMALL: (f32, f32) = (400.0, 740.0);
 const INK: u32 = 0x17181C;
 const CORAL: u32 = 0xFF6B4A;
 
@@ -299,7 +299,11 @@ impl Setup {
             Page::Permissions => {
                 let ink = rgb(INK);
                 let link = |id: &'static str, says: &'static str, to: &'static str| div().id(id).cursor_pointer().underline().font_weight(FontWeight::SEMIBOLD).child(says).on_click(move |_, _, cx| cx.open_url(to));
-                let says = if self.rows[0].on { "✓ Enabled. You can continue." } else { "Waiting for permissions to be enabled…" };
+                let says = match [self.rows[0].on, self.rows[1].on] {
+                    [true, true] => "✓ Both are on. You're all set.",
+                    [true, false] => "✓ Accessibility is on. Have a Steam controller? Allow Input Monitoring too. If not, you can continue.",
+                    _ => "Waiting for permissions to be enabled…",
+                };
                 div()
                     .size_full()
                     .flex()
@@ -401,7 +405,7 @@ impl Setup {
                 step(1, "Press + under the list, then choose ControllerEverywhere.", Some(self.menu().into_any_element())),
                 step(2, "Press Override System Protections.", None),
                 step(3, "A stop sign lists five warnings. Press OK on each.", Some(div().text_sm().text_color(rgb(0x5B5F66)).child("This permission covers a lot. ControllerEverywhere uses it only to move the pointer, click, scroll and type.").into_any_element())),
-                step(4, "Press Allow System & App Protection Override. Its switch should be on:", Some(self.picture().into_any_element())),
+                step(4, "Press Allow System & App Protection Override.", None),
             ]
         } else {
             vec![step(1, "Find ControllerEverywhere in the list.", None), step(2, "Turn on its switch.", Some(self.picture().into_any_element()))]

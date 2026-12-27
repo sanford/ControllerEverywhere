@@ -23,6 +23,7 @@ fn main() {
         ("permissions", Permissions, [false, false], None),
         ("accessibility", Permissions, [false, false], Some(0)),
         ("monitoring", Permissions, [true, false], Some(1)),
+        ("partly", Permissions, [true, false], None),
         ("allowed", Permissions, [true, true], None),
         ("ready", Ready, [true, true], None),
     ];

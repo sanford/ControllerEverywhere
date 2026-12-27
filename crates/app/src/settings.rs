@@ -48,7 +48,7 @@ impl Opener {
 /// Easy to hit with a stick.
 pub const BIG: Pixels = px(44.0);
 /// Everything fits without scrolling.
-pub const HEIGHT: f32 = 928.0;
+pub const HEIGHT: f32 = if cfg!(target_os = "macos") { 1024.0 } else { 928.0 };
 
 struct Row {
     name: &'static str,
@@ -224,7 +224,25 @@ impl Render for SettingsWindow {
         let suggest = switch("suggest", "Suggest words as you type", self.chosen.suggest, Self::suggest, cx);
         let games = switch("games", "Pause for games", self.chosen.games, Self::games, cx);
         let at_login = self.at_login.map(|on| switch("at-login", "Start when you sign in", on, Self::start_at_login, cx));
-        let switches = div().mt(px(-6.0)).flex().flex_col().gap_1().children(at_login).child(games).child(suggest);
+        // From macOS 27.3. Only a person can turn it off, and only there.
+        let activity = ce_platform::adds_by_hand().then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .pt_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Hide macOS's Live Activity"))
+                        .child(div().text_color(quiet).child("In System Settings, press ⓘ beside ControllerEverywhere, then turn off Live Activity.")),
+                )
+                .child(Button::new("activity").outline().h(BIG).px_5().label("Open").accessibility_label("Open System Settings to hide the Live Activity").on_click(|_, _, cx| {
+                    cx.background_spawn(async { ce_platform::open_privacy(ce_platform::Permission::Accessibility) }).detach();
+                }))
+        });
+        let switches = div().mt(px(-6.0)).flex().flex_col().gap_1().children(at_login).child(games).child(suggest).children(activity);
         div()
             .id("settings")
             .track_focus(&self.focus)
