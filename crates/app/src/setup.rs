@@ -67,6 +67,8 @@ pub struct Setup {
     by_hand: bool,
     /// Our window, where there's a real one.
     view: Option<*mut std::ffi::c_void>,
+    /// The mouse went down on the icon to drag, and hasn't moved yet.
+    held: std::rc::Rc<std::cell::Cell<bool>>,
     problem: Option<String>,
     icon: std::sync::Arc<Image>,
     /// For on coral.
@@ -119,6 +121,7 @@ impl Setup {
             guide: None,
             by_hand: ce_platform::adds_by_hand(),
             view: view(window),
+            held: Default::default(),
             problem: None,
             icon: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec())),
             name: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/logo/name-white.svg").to_vec())),
@@ -356,15 +359,6 @@ fn view(window: &Window) -> Option<*mut std::ffi::c_void> {
     }
 }
 
-/// What's under the pointer while the app is dragged, inside this window.
-struct Dragged(std::sync::Arc<Image>);
-
-impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        img(self.0.clone()).size(px(48.0))
-    }
-}
-
 /// Beside System Settings, while something's being turned on there.
 impl Setup {
     /// The app's line there, switched on.
@@ -386,7 +380,9 @@ impl Setup {
     fn drag(&self) -> Option<impl IntoElement + use<>> {
         // Drawn from a debug build too, for pictures.
         let app = bundle().or_else(|| std::env::current_exe().ok().filter(|_| cfg!(debug_assertions)))?;
-        let icon = self.icon.clone();
+        let (icon, view) = (self.icon.clone(), self.view);
+        let held = self.held.clone();
+        let grabbed = held.clone();
         Some(
             div()
                 .id("drag")
@@ -402,8 +398,16 @@ impl Setup {
                 .cursor_grab()
                 .child(img(icon.clone()).size(px(40.0)).flex_none())
                 .child(div().flex_1().min_w_0().text_sm().child("Not in that menu? Drag this icon into the list."))
-                .on_drag(app, move |_, _, _, cx| cx.new(|_| Dragged(icon.clone())))
-                .external_drag_payload(|app: &PathBuf, _, _| Some(ExternalDragPayload::Files(FileDragPaths::new([(app.clone(), true)])))),
+                .on_mouse_down(MouseButton::Left, move |_, _, _| held.set(true))
+                .on_mouse_move(move |e, _, _| {
+                    if e.pressed_button == Some(MouseButton::Left)
+                        && grabbed.replace(false)
+                        && let Some(view) = view
+                    {
+                        // SAFETY: our own window, open while it's being drawn, on its thread.
+                        unsafe { ce_platform::drag_app(view, &app, 48.0) };
+                    }
+                }),
         )
     }
 
