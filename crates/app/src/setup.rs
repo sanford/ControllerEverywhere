@@ -21,6 +21,8 @@ use crate::settings::{self, BIG, Close};
 /// partway, as macOS can ask for, goes on from there.
 const GOING: &str = "setting-up";
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+const PRIVACY: &str = "https://www.controllereverywhere.com/privacy";
+const SOURCE: &str = "https://github.com/sanford/ControllerEverywhere";
 pub const SIZE: (f32, f32) = (880.0, 600.0);
 
 pub fn begin(folder: &Path) {
@@ -54,6 +56,8 @@ pub struct Setup {
     login: Option<bool>,
     problem: Option<String>,
     icon: std::sync::Arc<Image>,
+    /// For on coral.
+    name: std::sync::Arc<Image>,
     focus: FocusHandle,
     _looking: Task<()>,
 }
@@ -101,6 +105,7 @@ impl Setup {
             login: ce_platform::starts_at_login().map(|on| on || going.is_some()),
             problem: None,
             icon: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec())),
+            name: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/logo/name-white.svg").to_vec())),
             focus,
             _looking: looking,
         }
@@ -189,8 +194,8 @@ impl Setup {
     fn row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let row = &self.rows[i];
         let (name, about) = match row.what {
-            Permission::Accessibility => ("Accessibility", "Moves the pointer, clicks and types for you."),
-            Permission::InputMonitoring => ("Input Monitoring", "It also acts as a mouse, so macOS asks."),
+            Permission::Accessibility => ("Accessibility", "The app moves the pointer and types, so macOS will ask for your approval."),
+            Permission::InputMonitoring => ("Input Monitoring", "The controller acts as a mouse, so macOS will ask for your approval."),
         };
         let quiet = cx.theme().muted_foreground;
         let end = if row.on {
@@ -242,7 +247,7 @@ impl Setup {
             Page::Welcome => body.child(heading("Use your whole computer with a game controller.")).child(lead("Point, click, scroll and type, in every app. When a game starts, it steps aside.")),
             Page::Permissions => body
                 .child(heading("To enable ControllerEverywhere:"))
-                .child(lead("Allow these in System Settings. What you type is never saved or sent."))
+                .child(lead("Allow these in System Settings."))
                 .child(part("Needed"))
                 .child(self.row(0, cx))
                 .child(part("Needed for a Steam controller"))
@@ -280,24 +285,37 @@ impl Setup {
         let card = || div().w_full().p_5().rounded_xl().bg(theme.background).border_1().border_color(theme.border).shadow_md();
         match self.page() {
             Page::Welcome => img(self.icon.clone()).size(px(220.0)).into_any_element(),
-            // The line to look for in System Settings.
             Page::Permissions => {
-                let on = self.rows[0].on;
-                card()
+                let ink = rgb(0x17181C);
+                let link = |id: &'static str, says: &'static str, to: &'static str| div().id(id).cursor_pointer().underline().font_weight(FontWeight::SEMIBOLD).child(says).on_click(move |_, _, cx| cx.open_url(to));
+                let says = if self.rows[0].on { "✓ Enabled. You can continue." } else { "Waiting for permissions to be enabled…" };
+                div()
+                    .size_full()
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap_3()
-                    .child(img(self.icon.clone()).size(px(32.0)))
-                    .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("ControllerEverywhere"))
+                    .justify_between()
+                    .text_center()
+                    // White is too faint to read at this size on coral.
+                    .text_color(ink)
                     .child(
                         div()
-                            .w(px(44.0))
-                            .h(px(26.0))
-                            .p(px(3.0))
-                            .pl(px(if on { 21.0 } else { 3.0 }))
-                            .rounded_full()
-                            .bg(if on { theme.primary } else { theme.muted_foreground.opacity(0.35) })
-                            .child(div().size(px(20.0)).rounded_full().bg(white())),
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .child(img(self.icon.clone()).size(px(132.0)))
+                            // As wide as the drawing is for its height.
+                            .child(img(self.name.clone()).w(px(271.0)).h(px(31.0))),
+                    )
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(says))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .text_sm()
+                            .child("ControllerEverywhere runs privately on your computer. No trackers, and no record of what you press or type.")
+                            .child(div().flex().justify_center().gap_5().child(link("privacy", "Privacy policy", PRIVACY)).child(link("source", "Source code", SOURCE))),
                     )
                     .into_any_element()
             }

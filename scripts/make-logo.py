@@ -37,4 +37,6 @@ icon = (ROOT / "assets/icon/app.svg").read_text().strip().replace("<svg ", f'<sv
 for name, ink in (("light", "#17181C"), ("dark", "#FFFFFF")):
     out = f'<svg xmlns="http://www.w3.org/2000/svg" width="{x:.0f}" height="{ICON}" viewBox="0 0 {x:.0f} {ICON}">{icon}<path fill="{ink}" d="{words[0]}"/><path fill="{CORAL}" d="{words[1]}"/></svg>\n'
     (ROOT / f"assets/logo/{name}.svg").write_text(out)
+start = ICON + GAP
+(ROOT / "assets/logo/name-white.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{x - start:.0f}" height="{ICON}" viewBox="{start} 0 {x - start:.0f} {ICON}"><path fill="#FFFFFF" d="{words[0]}"/><path fill="#FFFFFF" d="{words[1]}"/></svg>\n')
 print(f"{x:.0f} by {ICON}")
