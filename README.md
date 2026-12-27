@@ -35,7 +35,7 @@ Setup opens the first time you start it. Leave **Start when you sign in** on the
 
 **To remove it** on Windows, uninstall it in Settings › Apps, which removes its settings too. On a Mac, turn off Start when you sign in, quit it, and drag it to the Trash.
 
-**It updates itself** once you haven't used the controller for a few minutes, and goes back to the version before if a new one doesn't run. You can turn that off in settings. Versions before 0.4 don't, so install the newer one over them. Your settings stay. On a Mac, if it says the app is in use, quit it from the menu bar first.
+**It updates itself,** from version 0.4. New versions install without asking, once you haven't used the controller for five minutes. [What that sends, and how to turn it off](#privacy). To update from an older version, install the newer one over it. Your settings stay. On a Mac, if it says the app is in use, quit it from the menu bar first.
 
 ## What it does
 
@@ -49,6 +49,16 @@ Setup opens the first time you start it. Leave **Start when you sign in** on the
 - **Never leaves a button stuck.** If the app crashes with something held down, a small second process lets go of it.
 - **Keeps what you type to itself.** Suggestions come from a word list inside the app. Nothing you type is saved or sent anywhere.
 - **Stays quiet.** It lives in the menu bar or tray, and settings use nothing while they're closed.
+
+## Privacy
+
+There's no account, no ads and no trackers, and what you press and type stays on your computer.
+
+**Updating is the only thing it uses the internet for,** and it's on when you install it. About a minute after it starts, and then about every six hours, it asks GitHub whether there's a newer version. GitHub sees your IP address, as with any download, and that the request came from ControllerEverywhere. Nothing is added about you, your computer or how you use it. Only versions signed by Awesome Machinery, LLC are installed, and if a new one doesn't run, the one you had comes back.
+
+To turn it off, go to settings, **General**, and turn off **Update automatically**. It then doesn't go online at all.
+
+More is on the [privacy page](https://www.controllereverywhere.com/privacy).
 
 ## For people with disabilities
 
@@ -158,10 +168,9 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 
 ## What's next
 
-1. Choosing a button by pressing it on the controller
-2. Saying so when Steam is using the controller too
-3. Admin prompts on Windows
-4. Linux
+1. Saying so when Steam is using the controller too
+2. Admin prompts on Windows
+3. Linux
 
 The whole plan, with how each part is tested, is in [docs/PLAN.md](docs/PLAN.md).
 

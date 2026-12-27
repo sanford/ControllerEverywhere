@@ -53,6 +53,7 @@ function Try-It($feed, $expected, $version) {
     "ok: $feed, and $version is running"
 }
 
+cargo fetch -q --locked
 Make 90.0.0 "$work\old"
 Make 90.1.0 "$work\good"
 $main = 'crates\app\src\main.rs'

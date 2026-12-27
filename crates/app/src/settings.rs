@@ -557,6 +557,7 @@ impl Render for SettingsWindow {
             jumps.to(line)
         };
         let updates = switch("updates", "Update automatically", self.chosen.updates, Self::update, cx);
+        let about_updates = div().mt(px(-14.0)).pr(px(80.0)).text_color(quiet).child("Asks GitHub for new versions, and installs them while you aren't using the controller. It's the only thing the app goes online for.");
         let suggest = switch("suggest", "Suggest words as you type", self.chosen.suggest, Self::suggest, cx);
         let games = switch("games", "Pause for games", self.chosen.games, Self::games, cx);
         let at_login = self.at_login.map(|on| switch("at-login", "Start when you sign in", on, Self::start_at_login, cx));
@@ -580,7 +581,7 @@ impl Render for SettingsWindow {
         });
         let page = div().flex().flex_col().gap_5();
         let page = match self.tab {
-            Tab::General => page.child(heading("General")).child(div().flex().flex_col().gap_3().children(at_login).child(games).child(updates).children(activity)).child(div().pt_4().text_color(quiet).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
+            Tab::General => page.child(heading("General")).child(div().flex().flex_col().gap_3().children(at_login).child(games).child(updates).child(about_updates).children(activity)).child(div().pt_4().text_color(quiet).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
             Tab::Pointer => {
                 let rows: Vec<_> = (0..ROWS.len()).map(|i| self.row(i, cx)).collect();
                 let reset = Button::new("reset-pointer").outline().h(BIG).px_5().label("Reset Pointer").on_click(cx.listener(|me, _, window, cx| {

@@ -333,6 +333,7 @@ impl Setup {
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("I hold the controller with"))
                     .child(settings::which_hands(self.hands, Self::hold, &self.jumps, cx))
                     .children(login)
+                    .child(div().text_color(quiet).child("It updates itself automatically, and goes online only for that. You can turn it off in settings."))
             }
         }
     }
