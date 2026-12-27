@@ -52,7 +52,7 @@ fn says(s: &Status) -> String {
     } else if let Some(game) = s.game.as_ref().filter(|_| s.paused) {
         format!("Paused for {game}")
     } else {
-        format!("{}: {}", if s.paused { "Paused" } else { "On" }, s.pads.join(", "))
+        format!("{}: {}", if s.paused { "Paused" } else { "Controller" }, s.pads.join(", "))
     }
 }
 
