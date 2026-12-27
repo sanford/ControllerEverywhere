@@ -69,6 +69,7 @@ pub struct Setup {
     rows: [Row; 2],
     /// One is connected, so the second row matters.
     steam: bool,
+    listening: ce_platform::Listening,
     /// As Ready shows it, and made so at the end. `None` where it can't be offered.
     login: Option<bool>,
     /// The row it's being a guide for, with System Settings open.
@@ -128,6 +129,7 @@ impl Setup {
             at,
             rows,
             steam,
+            listening: ce_platform::Listening::default(),
             // On to begin with. Later, as it is.
             login: ce_platform::starts_at_login().map(|on| on || matches!(going.as_deref(), Some(FIRST | BEGUN))),
             guide: None,
@@ -169,7 +171,8 @@ impl Setup {
 
     fn look(&mut self, cx: &mut Context<Self>) {
         for row in &mut self.rows {
-            let on = is_on(row.what);
+            // Only looked into with a Steam controller here to need it.
+            let on = is_on(row.what) || row.what == Permission::InputMonitoring && self.steam && self.listening.look();
             if on != row.on {
                 row.on = on;
                 cx.notify();

@@ -493,6 +493,13 @@ pub fn steam_controller() -> bool {
 pub fn may_listen() -> bool {
     true
 }
+#[derive(Default)]
+pub struct Listening;
+impl Listening {
+    pub fn look(&mut self) -> bool {
+        true
+    }
+}
 pub fn ask_permission(_: crate::Permission) {}
 pub fn open_privacy(_: crate::Permission) {}
 pub fn adds_by_hand() -> bool {

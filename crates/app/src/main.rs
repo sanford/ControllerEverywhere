@@ -44,6 +44,9 @@ fn main() {
     if std::env::args().nth(1).is_some_and(|a| a == update::UPDATING) {
         return update::run(&store::folder());
     }
+    if std::env::args().nth(1).is_some_and(|a| a == ce_platform::MAY_LISTEN) {
+        std::process::exit(if ce_platform::may_listen() { ce_platform::LISTENS } else { 0 });
+    }
     ce_platform::prepare();
     if std::env::args().any(|a| a == "--guard") {
         return guard::run();

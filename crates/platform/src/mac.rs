@@ -544,10 +544,46 @@ pub fn steam_controller() -> bool {
     }
 }
 
-/// Whether macOS lets this app read what says it's a mouse or a keyboard.
+/// Whether macOS lets this app read what says it's a mouse or a keyboard, as it
+/// was when this program first asked: macOS keeps a no until the program ends.
+/// `Listening` finds out about a yes since then.
 pub fn may_listen() -> bool {
     // SAFETY: a plain question.
     unsafe { IOHIDCheckAccess(LISTEN) == 0 }
+}
+
+/// Notices being allowed to listen while running. Allowing Accessibility can
+/// allow this too, so it isn't only after asking for it.
+#[derive(Default)]
+pub struct Listening(Option<std::process::Child>);
+
+impl Listening {
+    /// Whether it's allowed by now. It never waits: a new copy of the app is
+    /// started to ask, and has answered by the next call or the one after.
+    pub fn look(&mut self) -> bool {
+        if may_listen() {
+            return true;
+        }
+        let Some(asking) = &mut self.0 else {
+            let quiet = std::process::Stdio::null;
+            self.0 = std::env::current_exe().ok().and_then(|exe| std::process::Command::new(exe).arg(crate::MAY_LISTEN).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().ok());
+            return false;
+        };
+        let Ok(ended) = asking.try_wait() else {
+            self.0 = None;
+            return false;
+        };
+        let Some(ended) = ended else { return false };
+        self.0 = None;
+        if ended.code() != Some(crate::LISTENS) {
+            return false;
+        }
+        // Asking for it, unlike checking, gets this program a new answer. It's
+        // allowed already, so macOS shows nothing.
+        // SAFETY: a plain request.
+        unsafe { IOHIDRequestAccess(LISTEN) };
+        may_listen()
+    }
 }
 
 /// Puts the app in System Settings' list, with macOS's own message where it

@@ -81,6 +81,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, used: &Used, heard: impl Fn(Button), 
     let start = Instant::now();
     let (mut said, mut allowed, mut checked) = (None, dry || ce_platform::allowed(), Instant::now());
     let mut listens = ce_platform::may_listen();
+    let mut listening = ce_platform::Listening::default();
     let mut deaf = !listens && ce_platform::steam_controller();
     loop {
         while let Ok(ask) = asks.try_recv() {
@@ -163,7 +164,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, used: &Used, heard: impl Fn(Button), 
         if checked.elapsed() > Duration::from_secs(if allowed && !deaf { 5 } else { 1 }) {
             (allowed, checked) = (dry || ce_platform::allowed(), Instant::now());
             if !listens {
-                listens = ce_platform::may_listen();
+                listens = if deaf { listening.look() } else { ce_platform::may_listen() };
                 if listens {
                     pads.read_steam();
                 }
