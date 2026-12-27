@@ -241,8 +241,8 @@ impl Setup {
         match self.page() {
             Page::Welcome => body.child(heading("Use your whole computer with a game controller.")).child(lead("Point, click, scroll and type, in every app. When a game starts, it steps aside.")),
             Page::Permissions => body
-                .child(heading("Allow it on your Mac"))
-                .child(lead("Only you can turn this on. What you type is never saved or sent."))
+                .child(heading("To enable ControllerEverywhere:"))
+                .child(lead("Allow these in System Settings. What you type is never saved or sent."))
                 .child(part("Needed"))
                 .child(self.row(0, cx))
                 .child(part("Needed for a Steam controller"))
