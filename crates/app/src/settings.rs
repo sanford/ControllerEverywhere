@@ -218,15 +218,19 @@ impl SettingsWindow {
         let on = |action| BUTTONS.iter().chain(&DPAD).find(|b| hands.reach(b.0) && buttons.get(b.0) == action).map(|b| b.1);
         let arrows = [Action::Up, Action::Down].into_iter().all(|a| on(a).is_some());
         let move_by = if arrows { "D-pad" } else if hands == Hands::Right { "Right stick" } else { "Left stick" };
-        let hint = |names: Vec<&'static str>, does: &'static str| div().flex().items_center().gap_2().children(names.into_iter().map(|n| badges(1.1, n))).child(does);
+        let hint = |names: Vec<&'static str>, does: &'static str| {
+            let names = div().min_w(px(96.0)).flex_none().flex().items_center().gap_2().children(names.into_iter().map(|n| badges(1.1, n)));
+            div().flex().items_center().gap_2().child(names).child(div().whitespace_nowrap().child(does))
+        };
         div()
             .mt_auto()
-            .px_2()
+            .pl_4()
             .pb_2()
             .flex()
             .flex_col()
             .gap_3()
             .text_color(cx.theme().muted_foreground)
+            .child(div().text_color(cx.theme().foreground).font_weight(FontWeight::BOLD).child("Navigate Settings"))
             .children(Some(self.turning()).filter(|t| !t.is_empty()).map(|t| hint(t, "Switch Tabs")))
             .child(hint(vec![move_by], "Move"))
             .children(on(Action::Click).map(|b| hint(vec![b], "Choose")))
