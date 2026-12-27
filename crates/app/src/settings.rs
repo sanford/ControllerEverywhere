@@ -11,13 +11,14 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Theme};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::badge::badges;
 use crate::jump::Jumps;
 use crate::store::{self, Chosen, DEAD_ZONE, PRECISE, Range, SPEED};
 
-gpui_kit::actions!(settings, [Close, NextTab, LastTab]);
+gpui_kit::actions!(settings, [Close, NextTab, LastTab, Leave]);
 
 /// The app's side: opens the window, or brings the open one to the front.
 pub struct Opener(&'static str, Option<Child>);
@@ -228,6 +229,7 @@ impl SettingsWindow {
             .text_color(cx.theme().muted_foreground)
             .child(hint(vec![move_by], "Move"))
             .children(on(Action::Click).map(|b| hint(vec![b], "Choose")))
+            .children(on(Action::RightClick).filter(|_| self.changing.is_some()).map(|b| hint(vec![b], "Back")))
             .children(Some(self.turning()).filter(|t| !t.is_empty()).map(|t| hint(t, "Tabs")))
     }
 
@@ -248,6 +250,15 @@ impl SettingsWindow {
         self.chosen.set_buttons(&buttons);
         self.change(self.above(button), cx);
         self.save(cx);
+    }
+
+    /// Back up a page, if this one is about a button.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        match self.changing {
+            Some(Changing::One(button)) => self.change(self.above(button), cx),
+            Some(Changing::Dpad) => self.change(None, cx),
+            None => {}
+        }
     }
 
     /// Where a button's choices go back to.
@@ -289,7 +300,12 @@ impl SettingsWindow {
         let chosen = self.chosen.buttons();
         let quiet = cx.theme().muted_foreground;
         let one = |me: &Self, (button, label): (Pad, &'static str), cx: &mut Context<Self>| me.line(label, says(chosen.get(button)), Some(Changing::One(button)), cx);
-        let back = |to: Option<Changing>, cx: &mut Context<Self>| self.jumps.to(Button::new("all-buttons").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx))));
+        let with = BUTTONS.iter().chain(&DPAD).find(|b| chosen.hands().reach(b.0) && chosen.get(b.0) == Action::RightClick).map(|b| b.1);
+        let back = |to: Option<Changing>, cx: &mut Context<Self>| {
+            let says = if to.is_some() { "D-pad" } else { "All Buttons" };
+            let inside = div().flex().items_center().gap_2().child(div().text_xl().pb_1().child("‹")).child(says).children(with.map(|b| badges(1.0, b).pl_1()));
+            div().flex().child(self.jumps.to(Button::new("all-buttons").outline().h(BIG).pl_4().pr_5().accessibility_label(says).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx)))))
+        };
         let page = div().flex().flex_col().gap_4();
         match self.changing {
             None => {
@@ -333,7 +349,7 @@ impl SettingsWindow {
                     .child(columns(left, right))
                     .child(div().flex().justify_end().child(self.jumps.to(reset)))
             }
-            Some(Changing::Dpad) => page.child(badges(1.6, "D-pad")).child(div().w(px(340.0)).children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
+            Some(Changing::Dpad) => page.child(back(None, cx)).child(badges(1.6, "D-pad")).child(div().w(px(340.0)).children(DPAD.map(|b| one(self, b, cx)))),
             Some(Changing::One(button)) => {
                 let now = chosen.get(button);
                 let choices = Action::ALL.iter().enumerate().map(|(i, (action, _))| {
@@ -343,11 +359,11 @@ impl SettingsWindow {
                 });
                 let choices: Vec<_> = choices.collect();
                 let on_the_back = if button.is_paddle() { " back button" } else { "" };
-                page.child(div().flex().items_center().gap_2().child(badges(1.6, name(button))).child(heading(on_the_back.trim())))
+                page.child(back(self.above(button), cx))
+                    .child(div().flex().items_center().gap_2().child(badges(1.6, name(button))).child(heading(on_the_back.trim())))
                     .child(div().text_color(quiet).child(if matches!(button, Pad::Back | Pad::Start) { "Choose what it does. View + Menu together always pauses." } else { "Choose what it does." }))
                     .child(div().flex().flex_wrap().gap_3().children(choices))
                     .children(self.kept.clone().map(|k| div().text_color(cx.theme().danger).child(k)))
-                    .child(div().flex().child(back(self.above(button), cx)))
             }
         }
     }
@@ -498,7 +514,11 @@ impl Render for SettingsWindow {
             .collect();
         div()
             .track_focus(&self.focus)
+            .when(self.changing.is_some(), |d| d.key_context(DEEPER))
             .on_action(|_: &Close, _, cx| cx.quit())
+            .on_action(cx.listener(|me, _: &Leave, _, cx| me.leave(cx)))
+            // B, as it does nearly everywhere else on a controller.
+            .on_mouse_down(MouseButton::Right, cx.listener(|me, _, _, cx| me.leave(cx)))
             .on_action(cx.listener(|me, _: &NextTab, _, cx| me.turn(1, cx)))
             .on_action(cx.listener(|me, _: &LastTab, _, cx| me.turn(TABS.len() - 1, cx)))
             .capture_key_down(cx.listener(|me, e: &KeyDownEvent, window, cx| {
@@ -594,10 +614,13 @@ pub fn coral(cx: &mut App) {
     });
 }
 
+/// On a page about one button, where Escape goes back and doesn't close.
+const DEEPER: &str = "OneButton";
+
 /// What the controller's back and forward send. See `Tap` in ce_platform.
 fn tab_keys() -> Vec<KeyBinding> {
     let (last, next) = if cfg!(target_os = "macos") { ("cmd-[", "cmd-]") } else { ("back", "forward") };
-    vec![KeyBinding::new(last, LastTab, None), KeyBinding::new(next, NextTab, None)]
+    vec![KeyBinding::new(last, LastTab, None), KeyBinding::new(next, NextTab, None), KeyBinding::new("escape", Leave, Some(DEEPER))]
 }
 
 fn closing_keys() -> Vec<KeyBinding> {
@@ -748,6 +771,28 @@ mod tests {
         click(cx, "Nothing, chosen");
         press(cx, "down");
         assert!(view.read_with(cx, |v, _| v.jumps.on().is_some()), "after what it does");
+        // Every way back: from the D-pad's page, and from one of its arrows.
+        let right_click = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                let at = gpui_kit::point(px(600.0), px(700.0));
+                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position: at, click_count: 1, ..Default::default() }), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        for way in 0..3 {
+            click(cx, "D-pad: Arrow keys. Change");
+            click(cx, "D-pad up: Arrow up. Change");
+            for label in ["D-pad", "All Buttons"] {
+                assert!(view.read_with(cx, |v, _| v.changing.is_some()));
+                match way {
+                    0 => click(cx, label),
+                    1 => press(cx, "escape"),
+                    _ => right_click(cx),
+                }
+            }
+            assert!(view.read_with(cx, |v, _| v.changing.is_none()), "way {way}");
+        }
         click(cx, "Pointer tab");
         for row in &ROWS {
             let name = row.name.to_lowercase();

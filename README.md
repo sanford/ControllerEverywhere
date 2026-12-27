@@ -75,7 +75,7 @@ If something stops you from using it, please [open an issue](https://github.com/
   </picture>
 </p>
 
-In settings, the D-pad moves from one control to the next, A chooses, and LB and RB go through the tabs. Moving the pointer with the stick works there too.
+In settings, the D-pad moves from one control to the next, A chooses, B goes back, and LB and RB go through the tabs. Moving the pointer with the stick works there too.
 
 To change what a button does, choose it in settings. Three things stay: something always clicks, View + Menu always pauses, and while you're typing only the back buttons follow your choices.
 
