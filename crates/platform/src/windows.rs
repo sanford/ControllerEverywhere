@@ -494,7 +494,7 @@ pub fn may_listen() -> bool {
     true
 }
 #[derive(Default)]
-pub struct Listening;
+pub struct Listening(());
 impl Listening {
     pub fn look(&mut self) -> bool {
         true
