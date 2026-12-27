@@ -23,9 +23,14 @@ use gpui_kit::*;
 use crate::one;
 use crate::settings::{self, BIG, Close};
 
-/// There from the first start until setup is done or closed, so starting again
-/// partway, as macOS can ask for, goes on from there.
+/// There from the first start, or from pressing Allow, until setup is done or
+/// closed. macOS can quit the app and open it again partway, and it goes on from
+/// there, to say it worked.
 const GOING: &str = "setting-up";
+/// What it says: how far the first time has got, or that it isn't the first.
+const FIRST: &str = "welcome";
+const BEGUN: &str = "begun";
+const LATER: &str = "later";
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 const PRIVACY: &str = "https://www.controllereverywhere.com/privacy";
 const SOURCE: &str = "https://github.com/sanford/ControllerEverywhere";
@@ -36,7 +41,7 @@ const INK: u32 = 0x17181C;
 const CORAL: u32 = 0xFF6B4A;
 
 pub fn begin(folder: &Path) {
-    let _ = std::fs::write(folder.join(GOING), "welcome");
+    let _ = std::fs::write(folder.join(GOING), FIRST);
 }
 
 pub fn going(folder: &Path) -> bool {
@@ -93,7 +98,7 @@ fn pages(going: Option<&str>, all_on: bool) -> (Vec<Page>, usize) {
     }
     pages.push(Page::Ready);
     // Opened later for a permission alone, or started again after one.
-    let at = usize::from(going != Some("welcome"));
+    let at = usize::from(going != Some(FIRST));
     (pages, at)
 }
 
@@ -120,7 +125,7 @@ impl Setup {
             rows,
             steam,
             // On to begin with. Later, as it is.
-            login: ce_platform::starts_at_login().map(|on| on || going.is_some()),
+            login: ce_platform::starts_at_login().map(|on| on || matches!(going.as_deref(), Some(FIRST | BEGUN))),
             guide: None,
             by_hand: ce_platform::adds_by_hand(),
             view: view(window),
@@ -192,6 +197,7 @@ impl Setup {
     }
 
     fn allow(&mut self, i: usize, cx: &mut Context<Self>) {
+        remember(&self.folder);
         let what = self.rows[i].what;
         cx.background_spawn(async move { ce_platform::ask_permission(what) }).detach();
         self.guide_for(Some(i), cx);
@@ -199,8 +205,8 @@ impl Setup {
 
     fn go(&mut self, to: usize, cx: &mut Context<Self>) {
         self.at = to.min(self.pages.len() - 1);
-        if going(&self.folder) {
-            let _ = std::fs::write(self.folder.join(GOING), if self.at == 0 { "welcome" } else { "begun" });
+        if std::fs::read_to_string(self.folder.join(GOING)).is_ok_and(|g| g != LATER) {
+            let _ = std::fs::write(self.folder.join(GOING), if self.at == 0 { FIRST } else { BEGUN });
         }
         cx.notify();
     }
@@ -211,7 +217,7 @@ impl Setup {
             self.problem = Some("Quit ControllerEverywhere from the menu bar, then open it again.".into());
             return cx.notify();
         };
-        let _ = std::fs::write(self.folder.join(GOING), "begun");
+        remember(&self.folder);
         let mut again = std::process::Command::new("/bin/sh");
         again.args(["-c", "sleep 2; exec /usr/bin/open \"$0\""]).arg(bundle).stdin(std::process::Stdio::null());
         ce_platform::detach(&mut again);
@@ -303,7 +309,7 @@ impl Setup {
                         })))
                 });
                 let icon = if cfg!(target_os = "macos") { "Its icon in the menu bar has settings and every button." } else { "Its icon near the clock has settings and every button." };
-                body.child(heading("You're ready")).child(lead("Push the left stick, and the pointer moves.")).child(lead(icon)).children(login)
+                body.child(heading("✓ You're ready")).child(lead("Push the left stick, and the pointer moves.")).child(lead(icon)).children(login)
             }
         }
     }
@@ -458,6 +464,13 @@ impl Setup {
     }
 }
 
+/// So that the app, quit from here on, opens setup again.
+fn remember(folder: &Path) {
+    if !going(folder) {
+        let _ = std::fs::write(folder.join(GOING), LATER);
+    }
+}
+
 /// Finished with, however: it doesn't open by itself again.
 fn done(folder: &Path) {
     let _ = std::fs::remove_file(folder.join(GOING));
@@ -525,6 +538,25 @@ pub fn run() {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn quitting_partway_is_remembered() {
+        let folder = std::env::temp_dir().join(format!("ce-setup-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(!going(&folder));
+        remember(&folder);
+        assert_eq!(std::fs::read_to_string(folder.join(GOING)).unwrap(), LATER);
+        // The first time keeps its place.
+        begin(&folder);
+        remember(&folder);
+        assert_eq!(std::fs::read_to_string(folder.join(GOING)).unwrap(), FIRST);
+        done(&folder);
+        assert!(!going(&folder));
+        std::fs::remove_dir_all(folder).unwrap();
+        // Both allowed by then: the last page, which says so.
+        let (pages, at) = pages(Some(LATER), true);
+        assert_eq!(pages[at], Page::Ready);
+    }
 
     #[test]
     fn it_starts_where_its_needed() {
