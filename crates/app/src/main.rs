@@ -124,10 +124,11 @@ fn main() {
                     Some(s) => {
                         problem = s.problem.is_some();
                         // Without it nothing would happen, and nothing say why.
+                        // A Steam controller plugged in later needs one more.
                         if s.needs() && !shown && !dry {
-                            shown = true;
                             setup.lock().unwrap_or_else(|e| e.into_inner()).open();
                         }
+                        shown = s.needs();
                         tray.show(&s);
                     }
                     // Kept up, so the reason can be read.

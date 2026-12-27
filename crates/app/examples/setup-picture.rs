@@ -19,16 +19,17 @@ fn main() {
     use setup::Page::*;
 
     let pages = [
-        ("welcome", Welcome, [false, false], None),
-        ("permissions", Permissions, [false, false], None),
-        ("accessibility", Permissions, [false, false], Some(0)),
-        ("monitoring", Permissions, [true, false], Some(1)),
-        ("partly", Permissions, [true, false], None),
-        ("allowed", Permissions, [true, true], None),
-        ("ready", Ready, [true, true], None),
+        ("welcome", Welcome, [false, false], false, None),
+        ("permissions", Permissions, [false, false], false, None),
+        ("permissions-steam", Permissions, [false, false], true, None),
+        ("accessibility", Permissions, [false, false], true, Some(0)),
+        ("monitoring", Permissions, [true, false], true, Some(1)),
+        ("partly", Permissions, [true, false], true, None),
+        ("allowed", Permissions, [true, true], true, None),
+        ("ready", Ready, [true, true], true, None),
     ];
     for (look, mode) in [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)] {
-        for (name, page, on, guide) in pages {
+        for (name, page, on, steam, guide) in pages {
             let (w, h) = if guide.is_some() { setup::SMALL } else { setup::SIZE };
             let text = platform::current_platform(true).text_system();
             let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(gpui_kit::assets::Assets), platform::current_headless_renderer);
@@ -39,7 +40,7 @@ fn main() {
                 .open_window(size(px(w), px(h)), |window, cx| {
                     let view = cx.new(|cx| {
                         let mut s = setup::Setup::new("nowhere".into(), window, cx);
-                        s.pose(page, on, guide);
+                        s.pose(page, on, steam, guide);
                         s
                     });
                     cx.new(|cx| Root::new(view, window, cx))

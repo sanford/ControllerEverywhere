@@ -471,6 +471,10 @@ pub fn release(what: Hold) {
 pub fn allowed() -> bool {
     true
 }
+/// Only asked where reading one takes a permission.
+pub fn steam_controller() -> bool {
+    false
+}
 pub fn may_listen() -> bool {
     true
 }

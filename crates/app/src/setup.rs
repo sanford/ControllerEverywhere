@@ -60,6 +60,8 @@ pub struct Setup {
     pages: Vec<Page>,
     at: usize,
     rows: [Row; 2],
+    /// One is connected, so the second row matters.
+    steam: bool,
     /// As Ready shows it, and made so at the end. `None` where it can't be offered.
     login: Option<bool>,
     /// The row it's being a guide for, with System Settings open.
@@ -84,9 +86,9 @@ fn is_on(what: Permission) -> bool {
 }
 
 /// Where to start, and what's to come.
-fn pages(going: Option<&str>, accessibility: bool, listening: bool) -> (Vec<Page>, usize) {
+fn pages(going: Option<&str>, all_on: bool) -> (Vec<Page>, usize) {
     let mut pages = vec![Page::Welcome];
-    if !(accessibility && listening) {
+    if !all_on {
         pages.push(Page::Permissions);
     }
     pages.push(Page::Ready);
@@ -99,7 +101,8 @@ impl Setup {
     pub fn new(folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let rows = [Permission::Accessibility, Permission::InputMonitoring].map(|what| Row { what, on: is_on(what) });
         let going = std::fs::read_to_string(folder.join(GOING)).ok();
-        let (pages, at) = pages(going.as_deref(), rows[0].on, rows[1].on);
+        let steam = ce_platform::steam_controller();
+        let (pages, at) = pages(going.as_deref(), rows[0].on && (rows[1].on || !steam));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let looking = cx.spawn(async move |me, cx| {
@@ -115,6 +118,7 @@ impl Setup {
             pages,
             at,
             rows,
+            steam,
             // On to begin with. Later, as it is.
             login: ce_platform::starts_at_login().map(|on| on || going.is_some()),
             guide: None,
@@ -130,15 +134,21 @@ impl Setup {
 
     /// For pictures of it.
     #[allow(dead_code)]
-    pub fn pose(&mut self, page: Page, on: [bool; 2], guide: Option<usize>) {
+    pub fn pose(&mut self, page: Page, on: [bool; 2], steam: bool, guide: Option<usize>) {
         self.pages = vec![Page::Welcome, Page::Permissions, Page::Ready];
         self.at = self.pages.iter().position(|p| *p == page).unwrap_or(0);
         for (row, on) in self.rows.iter_mut().zip(on) {
             row.on = on;
         }
         self.guide = guide;
+        self.steam = steam;
         self.login = Some(true);
         self._looking = Task::ready(());
+    }
+
+    /// Everything this computer needs, with the controllers it has now.
+    fn all_on(&self) -> bool {
+        self.rows[0].on && (self.rows[1].on || !self.steam)
     }
 
     fn page(&self) -> Page {
@@ -152,6 +162,16 @@ impl Setup {
                 row.on = on;
                 cx.notify();
             }
+        }
+        let steam = ce_platform::steam_controller();
+        if steam != self.steam {
+            self.steam = steam;
+            cx.notify();
+        }
+        // Plugged in just now, after the page about it was passed or left out.
+        if !self.all_on() && !self.pages.contains(&Page::Permissions) {
+            self.pages.insert(1, Page::Permissions);
+            self.at = self.at.min(1);
         }
         if self.guide.is_some_and(|i| self.rows[i].on) {
             self.guide_for(None, cx);
@@ -226,7 +246,7 @@ impl Setup {
         let row = &self.rows[i];
         let (name, about) = match row.what {
             Permission::Accessibility => ("Accessibility", "The app moves the pointer and types, so macOS will ask for your approval."),
-            Permission::InputMonitoring => ("Input Monitoring", "The controller acts as a mouse, so macOS will ask for your approval."),
+            Permission::InputMonitoring => ("Input Monitoring", "Your Steam controller acts as a mouse, so macOS will ask for your approval."),
         };
         let quiet = cx.theme().muted_foreground;
         let end = if row.on {
@@ -252,17 +272,14 @@ impl Setup {
         let quiet = cx.theme().muted_foreground;
         let heading = |s: &'static str| div().text_3xl().line_height(relative(1.2)).font_weight(FontWeight::BOLD).child(s);
         let lead = |s: &'static str| div().text_lg().text_color(quiet).child(s);
-        let part = |s: &'static str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(quiet).child(s);
         let body = div().flex().flex_col().gap_4();
         match self.page() {
             Page::Welcome => body.child(heading("Use your whole computer with a game controller.")).child(lead("Point, click, scroll and type, in every app. When a game starts, it steps aside.")),
             Page::Permissions => body
                 .child(heading("To enable ControllerEverywhere:"))
                 .child(lead("Press Allow, and a guide shows you what to turn on in System Settings."))
-                .child(part("Needed"))
                 .child(self.row(0, cx))
-                .child(part("Needed for a Steam controller"))
-                .child(self.row(1, cx)),
+                .children(self.steam.then(|| self.row(1, cx))),
             Page::Ready => {
                 let login = self.login.map(|on| {
                     div()
@@ -299,9 +316,9 @@ impl Setup {
             Page::Permissions => {
                 let ink = rgb(INK);
                 let link = |id: &'static str, says: &'static str, to: &'static str| div().id(id).cursor_pointer().underline().font_weight(FontWeight::SEMIBOLD).child(says).on_click(move |_, _, cx| cx.open_url(to));
-                let says = match [self.rows[0].on, self.rows[1].on] {
-                    [true, true] => "✓ Both are on. You're all set.",
-                    [true, false] => "✓ Accessibility is on. Have a Steam controller? Allow Input Monitoring too. If not, you can continue.",
+                let says = match (self.all_on(), self.rows[0].on) {
+                    (true, _) => "✓ You're all set.",
+                    (_, true) => "✓ Accessibility is on. One more, for your Steam controller.",
                     _ => "Waiting for permissions to be enabled…",
                 };
                 div()
@@ -458,13 +475,15 @@ impl Render for Setup {
         let back = (at > 0).then(|| button("back", "Back").outline().on_click(cx.listener(move |me, _, _, cx| me.go(at - 1, cx))));
         let other = match page {
             Page::Welcome => None,
-            Page::Permissions if self.rows[0].on => None,
+            Page::Permissions if self.all_on() => None,
+            // Any other controller works already.
+            Page::Permissions if self.rows[0].on => Some(button("skip", "Skip").outline().on_click(cx.listener(move |me, _, _, cx| me.go(at + 1, cx)))),
             Page::Permissions => Some(button("later", "Set Up Later").outline().on_click(cx.listener(|me, _, _, cx| me.close(cx)))),
             Page::Ready => Some(button("settings", "Open Settings").outline().on_click(cx.listener(|me, _, _, cx| me.finish(true, cx)))),
         };
         let next = match page {
             Page::Welcome => button("next", "Get Started").on_click(cx.listener(move |me, _, _, cx| me.go(at + 1, cx))),
-            Page::Permissions => button("next", "Continue").disabled(!self.rows[0].on).on_click(cx.listener(move |me, _, _, cx| me.go(at + 1, cx))),
+            Page::Permissions => button("next", "Continue").disabled(!self.all_on()).on_click(cx.listener(move |me, _, _, cx| me.go(at + 1, cx))),
             Page::Ready => button("next", "Done").on_click(cx.listener(|me, _, _, cx| me.finish(false, cx))),
         };
         let theme = cx.theme();
@@ -510,13 +529,13 @@ mod tests {
     #[test]
     fn it_starts_where_its_needed() {
         use Page::*;
-        assert_eq!(pages(Some("welcome"), false, false), (vec![Welcome, Permissions, Ready], 0));
-        // Windows, or a Mac that already allows both.
-        assert_eq!(pages(Some("welcome"), true, true), (vec![Welcome, Ready], 0));
+        assert_eq!(pages(Some("welcome"), false), (vec![Welcome, Permissions, Ready], 0));
+        // Windows, or a Mac that already allows it.
+        assert_eq!(pages(Some("welcome"), true), (vec![Welcome, Ready], 0));
         // Started again after allowing the last of them.
-        assert_eq!(pages(Some("begun"), true, true), (vec![Welcome, Ready], 1));
-        assert_eq!(pages(Some("begun"), true, false), (vec![Welcome, Permissions, Ready], 1));
+        assert_eq!(pages(Some("begun"), true), (vec![Welcome, Ready], 1));
+        assert_eq!(pages(Some("begun"), false), (vec![Welcome, Permissions, Ready], 1));
         // From the menu bar, months later.
-        assert_eq!(pages(None, false, true), (vec![Welcome, Permissions, Ready], 1));
+        assert_eq!(pages(None, false), (vec![Welcome, Permissions, Ready], 1));
     }
 }

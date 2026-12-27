@@ -59,7 +59,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     let start = Instant::now();
     let (mut said, mut allowed, mut checked) = (None, dry || ce_platform::allowed(), Instant::now());
     let mut listens = ce_platform::may_listen();
-    let mut deaf = !listens && pads.steam_is_here();
+    let mut deaf = !listens && ce_platform::steam_controller();
     loop {
         while let Ok(ask) = asks.try_recv() {
             match ask {
@@ -136,7 +136,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
                 if listens {
                     pads.read_steam();
                 }
-                deaf = !listens && pads.steam_is_here();
+                deaf = !listens && ce_platform::steam_controller();
             }
         }
         let status = Status { allowed, deaf, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), problem: None };

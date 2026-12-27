@@ -92,17 +92,6 @@ impl Controllers {
         unsafe { SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, c"1".as_ptr()) };
     }
 
-    /// Whether one of Valve's controllers is plugged in, found without opening it.
-    pub fn steam_is_here(&self) -> bool {
-        const VALVE: u16 = 0x28de;
-        // SAFETY: a list made and let go.
-        unsafe {
-            let list = SDL_hid_enumerate(VALVE, 0);
-            SDL_hid_free_enumeration(list);
-            !list.is_null()
-        }
-    }
-
     /// Everything that's happened since the last call.
     pub fn poll(&mut self, mut each: impl FnMut(Input)) {
         // SAFETY: events are read as the kind they say they are.

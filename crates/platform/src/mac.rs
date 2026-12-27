@@ -47,6 +47,9 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn IOHIDCheckAccess(request: u32) -> u32;
     fn IOHIDRequestAccess(request: u32) -> bool;
+    fn IOServiceMatching(name: *const std::ffi::c_char) -> *mut c_void;
+    fn IOServiceGetMatchingService(port: u32, matching: *const c_void) -> u32;
+    fn IOObjectRelease(object: u32) -> i32;
 }
 /// `kIOHIDRequestTypeListenEvent`.
 const LISTEN: u32 = 1;
@@ -61,6 +64,9 @@ unsafe extern "C" {
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFDictionaryCreate(alloc: *const c_void, keys: *const *const c_void, values: *const *const c_void, n: isize, k: *const c_void, v: *const c_void) -> *const c_void;
     fn CFRelease(object: *const c_void);
+    fn CFStringCreateWithCString(alloc: *const c_void, text: *const std::ffi::c_char, encoding: u32) -> *const c_void;
+    fn CFNumberCreate(alloc: *const c_void, kind: isize, value: *const c_void) -> *const c_void;
+    fn CFDictionarySetValue(dictionary: *mut c_void, key: *const c_void, value: *const c_void);
     fn CFArrayGetCount(array: *const c_void) -> isize;
     fn CFArrayGetValueAtIndex(array: *const c_void, i: isize) -> *const c_void;
     fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
@@ -494,6 +500,28 @@ fn trusted(ask: bool) -> bool {
 /// Whether macOS lets this app move the pointer and press keys.
 pub fn allowed() -> bool {
     trusted(false)
+}
+
+/// Whether one of Steam's controllers is connected. It's only looked up, not
+/// opened, so it needs no permission.
+pub fn steam_controller() -> bool {
+    static VALVE: i32 = 0x28de;
+    const INT: isize = 3;
+    // SAFETY: a dictionary asking for one maker's devices, which the lookup lets
+    // go of. The number and what's found are let go here.
+    unsafe {
+        let matching = IOServiceMatching(c"IOHIDDevice".as_ptr());
+        if matching.is_null() {
+            return false;
+        }
+        let key = CFStringCreateWithCString(std::ptr::null(), c"VendorID".as_ptr(), 0x0800_0100);
+        let maker = CFNumberCreate(std::ptr::null(), INT, (&raw const VALVE).cast());
+        CFDictionarySetValue(matching, key, maker);
+        CFRelease(key);
+        CFRelease(maker);
+        let found = IOServiceGetMatchingService(0, matching);
+        found != 0 && IOObjectRelease(found) == 0
+    }
 }
 
 /// Whether macOS lets this app read what says it's a mouse or a keyboard.
