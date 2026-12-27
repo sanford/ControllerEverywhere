@@ -63,8 +63,9 @@ impl Tray {
         let (line, pause, quit) = (MenuItem::new(says(&s), false, None), MenuItem::new("Pause", true, None), MenuItem::new("Quit ControllerEverywhere", true, None));
         let settings = MenuItem::new("Settings…", true, None);
         let hint = MenuItem::new("View + Menu pauses and resumes", false, None);
+        let version = MenuItem::new(concat!("Version ", env!("CARGO_PKG_VERSION")), false, None);
         let menu = Menu::new();
-        menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
+        menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &version, &quit]).map_err(|e| e.to_string())?;
         let (line_id, pause_id, settings_id, quit_id) = (line.id().clone(), pause.id().clone(), settings.id().clone(), quit.id().clone());
         // On Windows a click opens settings and a right-click the menu. On a
         // Mac either opens the menu, as menu bar icons do.
