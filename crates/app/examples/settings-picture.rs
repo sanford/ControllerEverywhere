@@ -13,20 +13,32 @@ fn main() {
     use gpui_kit::component::{Theme, ThemeMode};
     use gpui_kit::{AppContext, HeadlessAppContext, base::Root, platform, px, size};
 
-    // One button being changed is only to look at.
-    let one = Some(settings::Changing::One(ce_core::Button::North));
-    for (name, mode, changing, hands) in [("docs/images/settings-light", ThemeMode::Light, None, "both"), ("docs/images/settings-dark", ThemeMode::Dark, None, "both"), ("target/settings-left", ThemeMode::Light, None, "left"), ("target/settings-right", ThemeMode::Dark, None, "right"), ("target/settings-one", ThemeMode::Light, one, "both")] {
+    use settings::{Changing, Tab::*};
+    let one = Some(Changing::One(ce_core::Button::North));
+    let all = [
+        // The first two are for the README. The rest are only to look at.
+        ("docs/images/settings-light", ThemeMode::Light, Buttons, None, "both"),
+        ("docs/images/settings-dark", ThemeMode::Dark, Buttons, None, "both"),
+        ("target/settings-general", ThemeMode::Light, General, None, "both"),
+        ("target/settings-pointer", ThemeMode::Light, Pointer, None, "both"),
+        ("target/settings-left", ThemeMode::Light, Buttons, None, "left"),
+        ("target/settings-right", ThemeMode::Dark, Buttons, None, "right"),
+        ("target/settings-one", ThemeMode::Light, Buttons, one, "both"),
+        ("target/settings-typing", ThemeMode::Light, Typing, None, "both"),
+    ];
+    for (name, mode, tab, changing, hands) in all {
         let text = platform::current_platform(true).text_system();
         let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(gpui_kit::assets::Assets), platform::current_headless_renderer);
         cx.update(|cx| {
             gpui_kit::init(cx);
         });
         let window = cx
-            .open_window(size(px(920.0), px(settings::HEIGHT)), |window, cx| {
+            .open_window(size(px(settings::SIZE.0), px(settings::SIZE.1)), |window, cx| {
                 let view = cx.new(|cx| {
                     let mut settings = settings::SettingsWindow::new("nowhere.json".into(), window, cx);
                     settings.at_login = Some(true);
                     settings.changing = changing;
+                    settings.tab = tab;
                     settings.chosen.hands = hands.into();
                     settings
                 });

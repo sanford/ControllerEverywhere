@@ -129,12 +129,12 @@ impl Action {
         (Action::Keyboard, "keyboard"),
         (Action::Slow, "slow"),
         (Action::Nothing, "nothing"),
-        (Action::ScrollUp, "scroll-up"),
-        (Action::ScrollDown, "scroll-down"),
         (Action::Up, "up"),
         (Action::Down, "down"),
         (Action::Left, "left"),
         (Action::Right, "right"),
+        (Action::ScrollUp, "scroll-up"),
+        (Action::ScrollDown, "scroll-down"),
     ];
 
     pub(crate) fn does(self) -> Does {

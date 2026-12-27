@@ -12,7 +12,7 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
-    <img src="docs/images/settings-light.png" width="760" alt="The settings window: sliders for pointer speed, scroll speed, slow speed and stick dead zone, beside a list of what each button does">
+    <img src="docs/images/settings-light.png" width="760" alt="The settings window, on its Buttons tab: a choice of both hands, left hand or right hand, above a list of what each button does">
   </picture>
 </p>
 

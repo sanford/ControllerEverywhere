@@ -48,8 +48,8 @@ impl Opener {
 
 /// Easy to hit with a stick.
 pub const BIG: Pixels = px(44.0);
-/// Everything fits without scrolling.
-pub const HEIGHT: f32 = 1024.0;
+/// Every tab fits without scrolling.
+pub const SIZE: (f32, f32) = (1000.0, 780.0);
 
 struct Row {
     name: &'static str,
@@ -81,7 +81,7 @@ const BUTTONS: [(Pad, &str); 12] = [
     (Pad::Start, "Menu"),
 ];
 const DPAD: [(Pad, &str); 4] = [(Pad::Up, "D-pad up"), (Pad::Down, "D-pad down"), (Pad::Left, "D-pad left"), (Pad::Right, "D-pad right")];
-const PADDLES: [(Pad, &str); 4] = [(Pad::UpperLeftPaddle, "Upper left back"), (Pad::UpperRightPaddle, "Upper right back"), (Pad::LowerLeftPaddle, "Lower left back"), (Pad::LowerRightPaddle, "Lower right back")];
+const PADDLES: [(Pad, &str); 4] = [(Pad::UpperLeftPaddle, "Upper left"), (Pad::UpperRightPaddle, "Upper right"), (Pad::LowerLeftPaddle, "Lower left"), (Pad::LowerRightPaddle, "Lower right")];
 
 fn name(button: Pad) -> &'static str {
     BUTTONS.iter().chain(&DPAD).chain(&PADDLES).find(|b| b.0 == button).map_or("", |b| b.1)
@@ -111,6 +111,16 @@ fn says(action: Action) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tab {
+    General,
+    Pointer,
+    Buttons,
+    Typing,
+}
+
+const TABS: [(Tab, &str); 4] = [(Tab::General, "General"), (Tab::Pointer, "Pointer"), (Tab::Buttons, "Buttons"), (Tab::Typing, "Typing")];
+
 /// What's in place of the list of buttons.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Changing {
@@ -123,6 +133,7 @@ pub struct SettingsWindow {
     pub chosen: Chosen,
     sliders: Vec<Entity<SliderState>>,
     problem: Option<String>,
+    pub tab: Tab,
     pub changing: Option<Changing>,
     /// Why a button stayed as it was.
     kept: Option<String>,
@@ -157,7 +168,7 @@ impl SettingsWindow {
         focus.focus(window, cx);
         let logo = |svg: &[u8]| std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
         let logos = [logo(include_bytes!("../../../assets/logo/light.svg")), logo(include_bytes!("../../../assets/logo/dark.svg"))];
-        Self { path, chosen, sliders, problem: None, changing: None, kept: None, at_login: ce_platform::starts_at_login(), logos, focus, _heard: heard }
+        Self { path, chosen, sliders, problem: None, tab: Tab::General, changing: None, kept: None, at_login: ce_platform::starts_at_login(), logos, focus, _heard: heard }
     }
 
     fn choose(&mut self, row: usize, to: f32, cx: &mut Context<Self>) {
@@ -208,83 +219,118 @@ impl SettingsWindow {
         self.save(cx);
     }
 
-    /// One line of the list. Pressed, it goes `to` somewhere.
+    /// One line of a list. Pressed, it goes `to` somewhere.
     fn line(&self, label: &'static str, does: &'static str, to: Option<Changing>, cx: &mut Context<Self>) -> AnyElement {
         let quiet = cx.theme().muted_foreground;
         let inside = div()
             .w_full()
             .flex()
             .items_center()
-            .gap_4()
+            .gap_2()
             .text_base()
-            .child(div().w(px(150.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(label))
+            .child(div().w(px(138.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(label))
             .child(div().flex_1().font_weight(FontWeight::NORMAL).text_color(quiet).child(does))
             .children(to.map(|_| div().text_color(quiet).text_xl().child("›")));
         let line = div().w_full().border_b_1().border_color(cx.theme().border);
         match to {
-            Some(to) => line.child(Button::new(label).ghost().w_full().h(px(36.0)).px_2().accessibility_label(format!("{label}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx)))),
-            None => line.child(inside.h(px(36.0)).px_2()),
+            Some(to) => {
+                let back = if matches!(to, Changing::One(b) if b.is_paddle()) { " back button" } else { "" };
+                line.child(Button::new(label).ghost().w_full().h(BIG).px_2().accessibility_label(format!("{label}{back}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx))))
+            }
+            None => line.child(inside.h(BIG).px_2()),
         }
         .into_any_element()
     }
 
-    /// The right half: every button, or the choices for one.
+    /// Every button, or the choices for one.
     fn buttons(&self, cx: &mut Context<Self>) -> Div {
         let chosen = self.chosen.buttons();
-        let heading = |s: String| div().text_xl().font_weight(FontWeight::BOLD).child(s);
+        let quiet = cx.theme().muted_foreground;
         let one = |me: &Self, (button, label): (Pad, &'static str), cx: &mut Context<Self>| me.line(label, says(chosen.get(button)), Some(Changing::One(button)), cx);
         let back = |to: Option<Changing>, cx: &mut Context<Self>| Button::new("all-buttons").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx)));
-        let side = div().flex().flex_col();
+        let page = div().flex().flex_col().gap_4();
         match self.changing {
             None => {
                 let hands = chosen.hands();
-                let quiet = cx.theme().muted_foreground;
-                let top = side.child(div().px_2().child(heading("What the buttons do".into()))).child(div().px_2().py_2().child(which_hands(hands, Self::hold, cx))).child(div().px_2().pb_1().text_color(quiet).child("Choose a button to change it."));
-                if hands == Hands::Both {
-                    let arrows = DPAD.iter().all(|d| !self.chosen.buttons.contains_key(&d.1["D-pad ".len()..]));
-                    let mut lines = vec![self.line("Left stick", "Move the pointer", None, cx), self.line("Right stick", "Scroll", None, cx)];
-                    lines.extend(BUTTONS.map(|b| one(self, b, cx)));
-                    lines.push(self.line("D-pad", if arrows { "Arrow keys" } else { "Changed" }, Some(Changing::Dpad), cx));
-                    lines.extend(PADDLES.map(|b| one(self, b, cx)));
-                    lines.push(self.line("View + Menu", "Pause and resume", None, cx));
-                    return top.children(lines);
+                let list = |of: &[(Pad, &'static str)], cx: &mut Context<Self>| -> Vec<_> { of.iter().filter(|b| hands.reach(b.0)).map(|b| one(self, *b, cx)).collect() };
+                let (sticks, rest) = BUTTONS.split_at(8);
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                match hands {
+                    Hands::Both => {
+                        let arrows = DPAD.iter().all(|d| !self.chosen.buttons.contains_key(&d.1["D-pad ".len()..]));
+                        left.extend([self.line("Left stick", "Move the pointer", None, cx), self.line("Right stick", "Scroll", None, cx)]);
+                        left.extend(list(sticks, cx));
+                        right.extend(list(rest, cx));
+                        right.push(self.line("D-pad", if arrows { "Arrow keys" } else { "Changed" }, Some(Changing::Dpad), cx));
+                        right.push(self.line("View + Menu", "Pause and resume", None, cx));
+                    }
+                    Hands::Left => {
+                        left.push(self.line("Left stick", "Move the pointer", None, cx));
+                        left.extend(list(&BUTTONS, cx));
+                        left.push(self.line("Hold View", "Pause and resume", None, cx));
+                        right.extend(list(&DPAD, cx));
+                    }
+                    Hands::Right => {
+                        left.push(self.line("Right stick", "Move the pointer", None, cx));
+                        left.extend(list(&BUTTONS[..4], cx));
+                        right.extend(list(&BUTTONS[4..], cx));
+                        right.push(self.line("Hold Menu", "Pause and resume", None, cx));
+                    }
                 }
-                let left = hands == Hands::Left;
-                let mut lines = vec![self.line(if left { "Left stick" } else { "Right stick" }, "Move the pointer", None, cx)];
-                lines.extend(BUTTONS.into_iter().chain(DPAD).chain(PADDLES).filter(|b| hands.reach(b.0)).map(|b| one(self, b, cx)));
-                lines.push(self.line(if left { "Hold View" } else { "Hold Menu" }, "Pause and resume", None, cx));
-                let [up, down, delete, enter] = if left { ["D-pad up", "D-pad down", "D-pad left", "D-pad right"] } else { ["Y", "A", "X", "B"] };
-                let typing = [
-                    (if left { "Left trigger" } else { "Right trigger" }, "Type the letter"),
-                    (if left { "LB" } else { "RB" }, "Space"),
-                    (delete, "Delete"),
-                    (enter, "Enter"),
-                    (down, "Next suggestion"),
-                    (up, "Previous suggestion"),
-                    (if left { "View" } else { "Menu" }, "Capitals. Hold to lock"),
-                ];
-                let typing: Vec<_> = typing.into_iter().map(|(b, does)| self.line(b, does, None, cx)).collect();
-                top.children(lines).child(div().px_2().pt_5().pb_1().child(heading("While you type".into()))).children(typing)
+                right.push(div().px_2().pt_5().pb_1().text_lg().font_weight(FontWeight::BOLD).child("On the back, if it has them").into_any_element());
+                right.extend(list(&PADDLES, cx));
+                let reset = Button::new("reset-buttons").outline().h(BIG).px_5().label("Reset Buttons").on_click(cx.listener(|me, _, _, cx| {
+                    let hands = me.chosen.buttons().hands();
+                    me.chosen.set_buttons(&ce_core::Buttons::from_saved(hands, &Default::default()));
+                    me.change(None, cx);
+                    me.save(cx);
+                }));
+                page.child(heading("I hold the controller with"))
+                    .child(which_hands(hands, Self::hold, cx))
+                    .child(div().text_color(quiet).child("Choose a button to change what it does."))
+                    .child(columns(left, right))
+                    .child(div().flex().justify_end().child(reset))
             }
-            Some(Changing::Dpad) => side.gap_4().child(heading("D-pad".into())).child(div().children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
+            Some(Changing::Dpad) => page.child(heading("D-pad")).child(div().w(px(340.0)).children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
             Some(Changing::One(button)) => {
                 let now = chosen.get(button);
                 let choices = Action::ALL.iter().enumerate().map(|(i, (action, _))| {
-                    let (action, b) = (*action, Button::new(("does", i)).h(BIG).w(px(172.0)).label(says(*action)));
+                    let (action, b) = (*action, Button::new(("does", i)).h(px(52.0)).w(px(164.0)).label(says(*action)));
                     let b = if action == now { b.primary().accessibility_label(format!("{}, chosen", says(action))) } else { b.outline() };
                     b.on_click(cx.listener(move |me, _, _, cx| me.assign(button, action, cx)))
                 });
                 let choices: Vec<_> = choices.collect();
-                let to = self.above(button);
-                let on_the_back = if button.is_paddle() { " button" } else { "" };
-                side.gap_4()
-                    .child(heading(format!("{}{on_the_back}", name(button))))
-                    .child(div().text_color(cx.theme().muted_foreground).child(if matches!(button, Pad::Back | Pad::Start) { "Choose what it does. View + Menu together always pauses." } else { "Choose what it does." }))
-                    .child(div().flex().flex_wrap().gap_4().children(choices))
+                let on_the_back = if button.is_paddle() { " back button" } else { "" };
+                page.child(heading(format!("{}{on_the_back}", name(button))))
+                    .child(div().text_color(quiet).child(if matches!(button, Pad::Back | Pad::Start) { "Choose what it does. View + Menu together always pauses." } else { "Choose what it does." }))
+                    .child(div().flex().flex_wrap().gap_3().children(choices))
                     .children(self.kept.clone().map(|k| div().text_color(cx.theme().danger).child(k)))
-                    .child(div().flex().child(back(to, cx)))
+                    .child(div().flex().child(back(self.above(button), cx)))
             }
         }
+    }
+
+    /// What the buttons do while typing, which isn't for choosing.
+    fn typing(&self, cx: &mut Context<Self>) -> Div {
+        type Lines = &'static [(&'static str, &'static str)];
+        let hands = self.chosen.buttons().hands();
+        let (left, right): (Lines, Lines) = match hands {
+            Hands::Both => (
+                &[("Left stick", "Move between letters"), ("A", "Type, or select a word"), ("B", "Back, then close"), ("X", "Delete"), ("Y", "Space"), ("LB and RB", "Along the suggestions")],
+                &[("Left trigger", "Numbers, and back"), ("Right trigger", "Symbols, and back"), ("Press left stick", "Close"), ("Press right stick", "Capitals. Hold to lock"), ("Menu", "Enter"), ("Hold View", "Move with right stick")],
+            ),
+            Hands::Left => (
+                &[("Left stick", "Move between letters"), ("Left trigger", "Type, or select a word"), ("LB", "Space"), ("View", "Capitals. Hold to lock"), ("Press left stick", "Close")],
+                &[("D-pad left", "Delete"), ("D-pad right", "Enter"), ("D-pad down", "Next suggestion"), ("D-pad up", "Previous suggestion")],
+            ),
+            Hands::Right => (
+                &[("Right stick", "Move between letters"), ("Right trigger", "Type, or select a word"), ("RB", "Space"), ("Menu", "Capitals. Hold to lock"), ("Press right stick", "Close")],
+                &[("X", "Delete"), ("B", "Enter"), ("A", "Next suggestion"), ("Y", "Previous suggestion")],
+            ),
+        };
+        let lines = |of: Lines, cx: &mut Context<Self>| of.iter().map(|(b, does)| self.line(b, does, None, cx)).collect::<Vec<_>>();
+        let (left, right) = (lines(left, cx), lines(right, cx));
+        div().flex().flex_col().gap_4().child(heading("While you type")).child(columns(left, right))
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -336,22 +382,6 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = cx.theme().muted_foreground;
-        let heading = |s: &'static str| div().text_xl().font_weight(FontWeight::BOLD).child(s);
-        let rows: Vec<_> = (0..ROWS.len()).map(|i| self.row(i, cx)).collect();
-        let reset = Button::new("reset").outline().h(BIG).px_5().label("Reset to Defaults").on_click(cx.listener(|me, _, window, cx| {
-            let mut first = Chosen::default();
-            for (i, r) in ROWS.iter().enumerate() {
-                me.set(i, *(r.get)(&mut first), window, cx);
-            }
-            me.suggest(first.suggest, cx);
-            me.games(first.games, cx);
-            // How it's held isn't a preference to lose.
-            first.hands = std::mem::take(&mut me.chosen.hands);
-            (me.chosen.hands, me.chosen.buttons, me.chosen.left_buttons, me.chosen.right_buttons) = (first.hands, first.buttons, first.left_buttons, first.right_buttons);
-            me.change(None, cx);
-            me.save(cx);
-        }));
-        let buttons = self.buttons(cx);
         // The words too: a switch alone is small to hit with a stick.
         let switch = |id: &'static str, says: &'static str, on: bool, set: fn(&mut Self, bool, &mut Context<Self>), cx: &mut Context<Self>| {
             div()
@@ -391,35 +421,79 @@ impl Render for SettingsWindow {
                     cx.background_spawn(async { ce_platform::open_privacy(ce_platform::Permission::Accessibility) }).detach();
                 }))
         });
-        let switches = div().mt(px(-6.0)).flex().flex_col().gap_1().children(at_login).child(games).child(suggest).children(activity);
+        let page = div().flex().flex_col().gap_5();
+        let page = match self.tab {
+            Tab::General => page.child(heading("General")).child(div().flex().flex_col().gap_3().children(at_login).child(games).children(activity)).child(div().pt_4().text_color(quiet).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
+            Tab::Pointer => {
+                let rows: Vec<_> = (0..ROWS.len()).map(|i| self.row(i, cx)).collect();
+                let reset = Button::new("reset-pointer").outline().h(BIG).px_5().label("Reset Pointer").on_click(cx.listener(|me, _, window, cx| {
+                    let mut first = Chosen::default();
+                    for (i, r) in ROWS.iter().enumerate() {
+                        me.set(i, *(r.get)(&mut first), window, cx);
+                    }
+                }));
+                page.child(heading("Pointer and scrolling")).children(rows).child(div().flex().justify_end().child(reset))
+            }
+            Tab::Buttons => page.child(self.buttons(cx)),
+            Tab::Typing => page.child(heading("Typing")).child(suggest).child(self.typing(cx)),
+        };
+        let tabs: Vec<_> = TABS
+            .iter()
+            .enumerate()
+            .map(|(i, (tab, name))| {
+                let (tab, on) = (*tab, *tab == self.tab);
+                let b = Button::new(("tab", i)).ghost().w_full().h(px(52.0)).px_4().accessibility_label(format!("{name} tab{}", if on { ", open" } else { "" }));
+                let b = if on { b.bg(cx.theme().primary).text_color(rgb(0x17181C)) } else { b };
+                b.child(div().w_full().text_lg().font_weight(FontWeight::SEMIBOLD).child(*name)).on_click(cx.listener(move |me, _, _, cx| {
+                    me.tab = tab;
+                    me.change(None, cx);
+                }))
+            })
+            .collect();
         div()
-            .id("settings")
             .track_focus(&self.focus)
             .on_action(|_: &Close, _, cx| cx.quit())
             .size_full()
-            .overflow_y_scroll()
+            .flex()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_base()
             .child(
                 div()
+                    .w(px(248.0))
+                    .h_full()
+                    .flex_none()
                     .flex()
-                    .justify_center()
-                    .pt(px(28.0))
+                    .flex_col()
+                    .gap_2()
+                    .p_4()
+                    .border_r_1()
+                    .border_color(cx.theme().border)
                     // As wide as the drawing is for its height.
-                    .child(img(self.logos[cx.theme().is_dark() as usize].clone()).h(px(56.0)).w(px(560.0))),
+                    .child(img(self.logos[cx.theme().is_dark() as usize].clone()).h(px(21.6)).w(px(216.0)).mt_3().mb_5())
+                    .children(tabs),
             )
             .child(
                 div()
-                    .flex()
-                    .gap(px(48.0))
-                    .p(px(32.0))
-                    .child(
-                        div().flex_1().min_w_0().flex().flex_col().gap_5().child(switches).child(heading("Speed and feel")).children(rows).child(div().flex().justify_end().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
-                    )
-                    .child(buttons.w(px(360.0)).flex_none()),
+                    .id("page")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p(px(28.0))
+                    .child(page)
+                    .children(self.problem.clone().map(|p| div().pt_4().text_color(cx.theme().danger).child(p))),
             )
     }
+}
+
+fn heading(s: impl Into<SharedString>) -> Div {
+    div().text_xl().font_weight(FontWeight::BOLD).child(s.into())
+}
+
+fn columns(left: Vec<AnyElement>, right: Vec<AnyElement>) -> Div {
+    let column = |of: Vec<AnyElement>| div().flex_1().min_w_0().flex().flex_col().children(of);
+    div().flex().gap_6().child(column(left)).child(column(right))
 }
 
 /// Both, or one: here and in setup.
@@ -457,7 +531,7 @@ fn closing_keys() -> Vec<KeyBinding> {
 
 /// The second copy's whole life.
 pub fn run() {
-    show("ControllerEverywhere", (920.0, HEIGHT), (760.0, 400.0), || {}, |window, cx| SettingsWindow::new(store::path(), window, cx));
+    show("ControllerEverywhere", SIZE, (760.0, 400.0), || {}, |window, cx| SettingsWindow::new(store::path(), window, cx));
 }
 
 /// A window that is all this copy of the program does. `closed` is when a person
@@ -538,7 +612,7 @@ mod tests {
     fn every_setting_is_saved_as_its_changed(cx: &mut TestAppContext) {
         let path = file("window");
         cx.update(gpui_kit::init);
-        let window = cx.open_window(size(px(920.0), px(HEIGHT)), |window, cx| {
+        let window = cx.open_window(size(px(SIZE.0), px(SIZE.1)), |window, cx| {
             let view = cx.new(|cx| SettingsWindow::new(path.clone(), window, cx));
             Root::new(view, window, cx)
         });
@@ -553,6 +627,7 @@ mod tests {
             .unwrap();
             cx.run_until_parked();
         };
+        click(cx, "Pointer tab");
         for row in &ROWS {
             let name = row.name.to_lowercase();
             let was = *(row.get)(&mut Chosen::load(&path));
@@ -562,10 +637,15 @@ mod tests {
             click(cx, &format!("Lower {name}"));
             assert_eq!(*(row.get)(&mut Chosen::load(&path)), was - row.range.2, "{name}");
         }
+        click(cx, "Reset Pointer");
+        assert_eq!(Chosen::load(&path), Chosen::default());
+        click(cx, "Typing tab");
         click(cx, "Suggest words as you type");
         assert!(!Chosen::load(&path).suggest);
+        click(cx, "General tab");
         click(cx, "Pause for games");
         assert!(!Chosen::load(&path).games);
+        click(cx, "Buttons tab");
         click(cx, "Y: Nothing. Change");
         click(cx, "Open the keyboard");
         click(cx, "D-pad: Arrow keys. Change");
@@ -593,8 +673,12 @@ mod tests {
         assert_eq!(on(Pad::Left), Action::Escape);
         click(cx, "Both hands");
         assert_eq!(on(Pad::North), Action::Keyboard);
-        click(cx, "Reset to Defaults");
-        assert_eq!(Chosen::load(&path), Chosen::default());
+        // Only for the way it's held now.
+        click(cx, "Reset Buttons");
+        assert_eq!((on(Pad::North), on(Pad::Up)), (Action::Nothing, Action::Up));
+        click(cx, "Left hand");
+        assert_eq!(on(Pad::Left), Action::Escape);
+        assert!(!Chosen::load(&path).games, "that's another tab's");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
