@@ -295,7 +295,7 @@ Known limit to document: software that can create a virtual controller could sti
 
 3. **One-handed layouts** (built 2026-12-27, not yet tried by hand). Left and right are the same layout by position, one press at a time, and the other half does nothing. To find out from people who need it: whether pressing the stick to open the keyboard is too much of a challenge, and whether holding View or Menu for a second gets in the way in games.
 
-**Updates and Homebrew**, asked for by the user 2026-12-27. The same way as Alto, whose releases already do it, and simpler where one app allows:
+**Updates and Homebrew**, asked for by the user 2026-12-27, and in 0.4.0. Updating is tried end to end on both with test builds; the first real one will be the version after 0.4.0. The same way as Alto, whose releases already do it, and simpler where one app allows:
 
 1. **Packages.** Windows' installer is made with Velopack already; the release keeps its update package too. On a Mac, Velopack packs our own `.app` with no installer of its own (`--noInst`), which puts its updater inside, and the DMG is made from what comes out.
 2. **Looking.** Soon after starting and every few hours, the app reads the newest release from GitHub. Settings has a switch, and nothing else uses the network.

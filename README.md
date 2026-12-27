@@ -28,6 +28,7 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
 |---|---|---|
 | **Windows** | [ControllerEverywhere-Setup.exe](https://github.com/sanford/ControllerEverywhere/releases/latest/download/ControllerEverywhere-Setup.exe) | Run it. It installs just for you, with no administrator rights |
 | **macOS 13 or later**, Apple silicon | [ControllerEverywhere.dmg](https://github.com/sanford/ControllerEverywhere/releases/latest/download/ControllerEverywhere.dmg) | Open it, and drag the app to Applications |
+| **Homebrew**, on a Mac | | `brew install --cask sanford/tap/controllereverywhere` |
 
 Both are signed by Awesome Machinery, LLC. It's new, so Windows may still say it doesn't recognize it.
 
