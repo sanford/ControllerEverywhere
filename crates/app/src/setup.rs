@@ -2,8 +2,13 @@
 //! Welcome; what macOS makes a person allow, if anything's still off; then the
 //! buttons to start with. It's a third copy of this program, like settings.
 //!
-//! Allow opens System Settings at its list, and the row waits: macOS tells no
-//! one when that changes, so it's looked at again every second.
+//! Allow opens System Settings at its list, and this window becomes a small guide
+//! beside it. macOS tells no one when that list changes, so it's looked at again
+//! every second.
+//!
+//! macOS 27.3 never adds an app like ours to the Accessibility list by itself, so
+//! the guide says how. A button there may already offer it, having seen it ask;
+//! if not, its icon can be dragged in from here.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,6 +29,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 const PRIVACY: &str = "https://www.controllereverywhere.com/privacy";
 const SOURCE: &str = "https://github.com/sanford/ControllerEverywhere";
 pub const SIZE: (f32, f32) = (880.0, 600.0);
+/// As the guide beside System Settings.
+pub const SMALL: (f32, f32) = (400.0, 716.0);
+const INK: u32 = 0x17181C;
+const CORAL: u32 = 0xFF6B4A;
 
 pub fn begin(folder: &Path) {
     let _ = std::fs::write(folder.join(GOING), "welcome");
@@ -43,8 +52,6 @@ pub enum Page {
 struct Row {
     what: Permission,
     on: bool,
-    /// System Settings was opened for it, and it's not on yet.
-    waiting: bool,
 }
 
 pub struct Setup {
@@ -54,6 +61,12 @@ pub struct Setup {
     rows: [Row; 2],
     /// As Ready shows it, and made so at the end. `None` where it can't be offered.
     login: Option<bool>,
+    /// The row it's being a guide for, with System Settings open.
+    guide: Option<usize>,
+    /// On macOS 27.3 and later: see `ce_platform::adds_by_hand`.
+    by_hand: bool,
+    /// Our window, where there's a real one.
+    view: Option<*mut std::ffi::c_void>,
     problem: Option<String>,
     icon: std::sync::Arc<Image>,
     /// For on coral.
@@ -83,7 +96,7 @@ fn pages(going: Option<&str>, accessibility: bool, listening: bool) -> (Vec<Page
 
 impl Setup {
     pub fn new(folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let rows = [Permission::Accessibility, Permission::InputMonitoring].map(|what| Row { what, on: is_on(what), waiting: false });
+        let rows = [Permission::Accessibility, Permission::InputMonitoring].map(|what| Row { what, on: is_on(what) });
         let going = std::fs::read_to_string(folder.join(GOING)).ok();
         let (pages, at) = pages(going.as_deref(), rows[0].on, rows[1].on);
         let focus = cx.focus_handle();
@@ -103,6 +116,9 @@ impl Setup {
             rows,
             // On to begin with. Later, as it is.
             login: ce_platform::starts_at_login().map(|on| on || going.is_some()),
+            guide: None,
+            by_hand: ce_platform::adds_by_hand(),
+            view: view(window),
             problem: None,
             icon: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec())),
             name: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/logo/name-white.svg").to_vec())),
@@ -111,15 +127,15 @@ impl Setup {
         }
     }
 
-    /// For pictures of it: a page, with nothing allowed yet or the first waiting.
+    /// For pictures of it.
     #[allow(dead_code)]
-    pub fn pose(&mut self, page: Page, on: [bool; 2], waiting: bool) {
+    pub fn pose(&mut self, page: Page, on: [bool; 2], guide: Option<usize>) {
         self.pages = vec![Page::Welcome, Page::Permissions, Page::Ready];
         self.at = self.pages.iter().position(|p| *p == page).unwrap_or(0);
         for (row, on) in self.rows.iter_mut().zip(on) {
             row.on = on;
         }
-        self.rows[0].waiting = waiting;
+        self.guide = guide;
         self.login = Some(true);
         self._looking = Task::ready(());
     }
@@ -133,17 +149,31 @@ impl Setup {
             let on = is_on(row.what);
             if on != row.on {
                 row.on = on;
-                row.waiting &= !on;
                 cx.notify();
             }
         }
+        if self.guide.is_some_and(|i| self.rows[i].on) {
+            self.guide_for(None, cx);
+        }
+    }
+
+    /// Small and beside System Settings, or back to its pages.
+    fn guide_for(&mut self, guide: Option<usize>, cx: &mut Context<Self>) {
+        self.guide = guide;
+        cx.notify();
+        let Some(view) = self.view else { return };
+        // Moving it calls GPUI back at once, which can't be from inside this.
+        cx.spawn(async move |_, _| {
+            // SAFETY: our own window, open until this program ends, on its thread.
+            unsafe { ce_platform::set_beside(view, if guide.is_some() { SMALL } else { SIZE }, guide.is_some()) };
+        })
+        .detach();
     }
 
     fn allow(&mut self, i: usize, cx: &mut Context<Self>) {
-        self.rows[i].waiting = true;
         let what = self.rows[i].what;
         cx.background_spawn(async move { ce_platform::ask_permission(what) }).detach();
-        cx.notify();
+        self.guide_for(Some(i), cx);
     }
 
     fn go(&mut self, to: usize, cx: &mut Context<Self>) {
@@ -156,7 +186,7 @@ impl Setup {
 
     /// The app again, for a permission it only gets when it starts.
     fn start_again(&mut self, cx: &mut Context<Self>) {
-        let Some(bundle) = std::env::current_exe().ok().and_then(|me| me.ancestors().nth(3).map(PathBuf::from)).filter(|b| b.extension().is_some_and(|e| e == "app")) else {
+        let Some(bundle) = bundle() else {
             self.problem = Some("Quit ControllerEverywhere from the menu bar, then open it again.".into());
             return cx.notify();
         };
@@ -203,25 +233,6 @@ impl Setup {
         } else {
             Button::new(("allow", i)).outline().h(BIG).px_5().label("Allow").accessibility_label(format!("Allow {name}")).on_click(cx.listener(move |me, _, _, cx| me.allow(i, cx))).into_any_element()
         };
-        let again = (row.waiting && row.what == Permission::InputMonitoring).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child("Turned it on, and still waiting?")
-                .child(Button::new("again").outline().h(px(36.0)).label("Start Again").on_click(cx.listener(|me, _, _, cx| me.start_again(cx))))
-        });
-        let waiting = row.waiting.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .text_sm()
-                .text_color(quiet)
-                .child("Turn on ControllerEverywhere in System Settings. This page notices.")
-                .child("Not in the list? Press +, then choose it in Applications.")
-                .children(again)
-        });
         div()
             .flex()
             .flex_col()
@@ -234,7 +245,6 @@ impl Setup {
                     .child(div().flex_1().min_w_0().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(name)).child(div().text_color(quiet).child(about)))
                     .child(end),
             )
-            .children(waiting)
     }
 
     fn words(&self, cx: &mut Context<Self>) -> Div {
@@ -247,7 +257,7 @@ impl Setup {
             Page::Welcome => body.child(heading("Use your whole computer with a game controller.")).child(lead("Point, click, scroll and type, in every app. When a game starts, it steps aside.")),
             Page::Permissions => body
                 .child(heading("To enable ControllerEverywhere:"))
-                .child(lead("Allow these in System Settings."))
+                .child(lead("Press Allow, and a guide shows you what to turn on in System Settings."))
                 .child(part("Needed"))
                 .child(self.row(0, cx))
                 .child(part("Needed for a Steam controller"))
@@ -286,7 +296,7 @@ impl Setup {
         match self.page() {
             Page::Welcome => img(self.icon.clone()).size(px(220.0)).into_any_element(),
             Page::Permissions => {
-                let ink = rgb(0x17181C);
+                let ink = rgb(INK);
                 let link = |id: &'static str, says: &'static str, to: &'static str| div().id(id).cursor_pointer().underline().font_weight(FontWeight::SEMIBOLD).child(says).on_click(move |_, _, cx| cx.open_url(to));
                 let says = if self.rows[0].on { "✓ Enabled. You can continue." } else { "Waiting for permissions to be enabled…" };
                 div()
@@ -332,6 +342,121 @@ impl Setup {
     }
 }
 
+/// This app, to put in System Settings' list. Not there when run from a build.
+fn bundle() -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
+    me.ancestors().nth(3).filter(|b| b.extension().is_some_and(|e| e == "app")).map(PathBuf::from)
+}
+
+fn view(window: &Window) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::AppKit(h) => Some(h.ns_view.as_ptr()),
+        _ => None,
+    }
+}
+
+/// What's under the pointer while the app is dragged, inside this window.
+struct Dragged(std::sync::Arc<Image>);
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        img(self.0.clone()).size(px(48.0))
+    }
+}
+
+/// Beside System Settings, while something's being turned on there.
+impl Setup {
+    /// The app's line there, switched on.
+    fn picture(&self) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .rounded_lg()
+            .bg(rgb(0xF1F2F4))
+            .child(img(self.icon.clone()).size(px(28.0)))
+            .child(div().flex_1().text_sm().font_weight(FontWeight::MEDIUM).child("ControllerEverywhere"))
+            // As macOS draws one that's on.
+            .child(div().w(px(40.0)).h(px(24.0)).p(px(2.0)).flex().justify_end().rounded_full().bg(rgb(0x0A7AFF)).child(div().size(px(20.0)).rounded_full().bg(white())))
+    }
+
+    fn drag(&self) -> Option<impl IntoElement + use<>> {
+        // Drawn from a debug build too, for pictures.
+        let app = bundle().or_else(|| std::env::current_exe().ok().filter(|_| cfg!(debug_assertions)))?;
+        let icon = self.icon.clone();
+        Some(
+            div()
+                .id("drag")
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .border_1()
+                .border_dashed()
+                .border_color(rgb(0x9A9DA3))
+                .cursor_grab()
+                .child(img(icon.clone()).size(px(40.0)).flex_none())
+                .child(div().flex_1().min_w_0().text_sm().child("Not in that menu? Drag this icon into the list."))
+                .on_drag(app, move |_, _, _, cx| cx.new(|_| Dragged(icon.clone())))
+                .external_drag_payload(|app: &PathBuf, _, _| Some(ExternalDragPayload::Files(FileDragPaths::new([(app.clone(), true)])))),
+        )
+    }
+
+    fn guide(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let accessibility = self.rows[i].what == Permission::Accessibility;
+        let step = |n: usize, says: &'static str, more: Option<AnyElement>| {
+            div()
+                .flex()
+                .gap_3()
+                .child(div().size(px(26.0)).flex_none().flex().items_center().justify_center().rounded_full().bg(rgb(INK)).text_color(white()).text_sm().font_weight(FontWeight::BOLD).child(n.to_string()))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap_2().child(says).children(more))
+        };
+        let steps = if accessibility && self.by_hand {
+            vec![
+                step(1, "Press + under the list, then choose ControllerEverywhere.", self.drag().map(|d| d.into_any_element())),
+                step(2, "Choose Override System Protections. Choose Apps isn't enough.", None),
+                step(3, "Press each OK, then Allow System & App Protection Override.", None),
+                step(4, "Make sure its switch is on.", Some(self.picture().into_any_element())),
+            ]
+        } else {
+            vec![step(1, "Find ControllerEverywhere in the list.", None), step(2, "Turn on its switch.", Some(self.picture().into_any_element()))]
+        };
+        // Whatever's hidden behind the title is there to be scrolled to.
+        div()
+            .id("guide")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|me, _: &Close, _, cx| me.guide_for(None, cx)))
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_5()
+            .bg(rgb(CORAL))
+            .text_color(rgb(INK))
+            .child(div().flex().justify_center().child(img(self.name.clone()).w(px(236.0)).h(px(27.0))))
+            .child(div().text_center().text_lg().font_weight(FontWeight::BOLD).child("In System Settings:"))
+            .child(div().flex().flex_col().gap_4().p_4().rounded_xl().bg(white()).children(steps))
+            .child(div().text_center().text_sm().child("If macOS asks to quit and reopen ControllerEverywhere, that's OK."))
+            .child(div().flex_1())
+            .child(div().text_center().font_weight(FontWeight::SEMIBOLD).child("Waiting for permissions to be enabled…"))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(Button::new("guide-back").h(BIG).px_5().label("Back").on_click(cx.listener(|me, _, _, cx| me.guide_for(None, cx))))
+                    // Some permissions only reach an app that starts after them.
+                    .child(Button::new("again").h(BIG).px_5().label("It's On, Start Again").on_click(cx.listener(|me, _, _, cx| me.start_again(cx)))),
+            )
+            .into_any_element()
+    }
+}
+
 /// Finished with, however: it doesn't open by itself again.
 fn done(folder: &Path) {
     let _ = std::fs::remove_file(folder.join(GOING));
@@ -339,6 +464,9 @@ fn done(folder: &Path) {
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(i) = self.guide {
+            return self.guide(i, cx);
+        }
         let (page, at) = (self.page(), self.at);
         let words = self.words(cx);
         let art = self.art(cx);
@@ -378,7 +506,8 @@ impl Render for Setup {
                     .child(div().flex().gap_3().pt_5().children(back).child(div().flex_1()).children(other).child(next.primary()))
                     .child(div().flex().gap_1p5().pt_6().children(dashes)),
             )
-            .child(div().w(px(340.0)).flex_none().h_full().p(px(32.0)).flex().items_center().justify_center().bg(rgb(0xFF6B4A)).child(art))
+            .child(div().w(px(340.0)).flex_none().h_full().p(px(32.0)).flex().items_center().justify_center().bg(rgb(CORAL)).child(art))
+            .into_any_element()
     }
 }
 

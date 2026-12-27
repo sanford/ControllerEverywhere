@@ -476,6 +476,14 @@ pub fn may_listen() -> bool {
 }
 pub fn ask_permission(_: crate::Permission) {}
 pub fn open_privacy(_: crate::Permission) {}
+pub fn adds_by_hand() -> bool {
+    false
+}
+/// Only a Mac needs it.
+///
+/// # Safety
+/// None needed here.
+pub unsafe fn set_beside(_: *mut std::ffi::c_void, _: (f32, f32), _: bool) {}
 
 /// Before anything else: real pixels, on every screen.
 pub fn prepare() {

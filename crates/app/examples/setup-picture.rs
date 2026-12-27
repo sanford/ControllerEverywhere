@@ -18,19 +18,27 @@ fn main() {
     use gpui_kit::{AppContext, HeadlessAppContext, base::Root, platform, px, size};
     use setup::Page::*;
 
-    let pages = [("welcome", Welcome, [false, false], false), ("permissions", Permissions, [false, false], false), ("waiting", Permissions, [false, false], true), ("allowed", Permissions, [true, true], false), ("ready", Ready, [true, true], false)];
+    let pages = [
+        ("welcome", Welcome, [false, false], None),
+        ("permissions", Permissions, [false, false], None),
+        ("accessibility", Permissions, [false, false], Some(0)),
+        ("monitoring", Permissions, [true, false], Some(1)),
+        ("allowed", Permissions, [true, true], None),
+        ("ready", Ready, [true, true], None),
+    ];
     for (look, mode) in [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)] {
-        for (name, page, on, waiting) in pages {
+        for (name, page, on, guide) in pages {
+            let (w, h) = if guide.is_some() { setup::SMALL } else { setup::SIZE };
             let text = platform::current_platform(true).text_system();
             let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(gpui_kit::assets::Assets), platform::current_headless_renderer);
             cx.update(|cx| {
                 gpui_kit::init(cx);
             });
             let window = cx
-                .open_window(size(px(setup::SIZE.0), px(setup::SIZE.1)), |window, cx| {
+                .open_window(size(px(w), px(h)), |window, cx| {
                     let view = cx.new(|cx| {
                         let mut s = setup::Setup::new("nowhere".into(), window, cx);
-                        s.pose(page, on, waiting);
+                        s.pose(page, on, guide);
                         s
                     });
                     cx.new(|cx| Root::new(view, window, cx))

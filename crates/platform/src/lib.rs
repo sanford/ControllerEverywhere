@@ -54,4 +54,4 @@ pub enum Permission {
     InputMonitoring,
 }
 
-pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, end_other, float, front, game_folders, let_front, may_listen, mouse_down, move_window, near, near_pointer, open_privacy, prepare, release, running, started, stay_responsive};
+pub use os::{Focus, Output, Quiet, SingleInstance, adds_by_hand, allowed, ask_permission, detach, end_other, float, front, game_folders, let_front, may_listen, mouse_down, move_window, near, near_pointer, open_privacy, prepare, release, running, set_beside, started, stay_responsive};

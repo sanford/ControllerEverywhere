@@ -452,13 +452,39 @@ pub fn release(what: Hold) {
     }
 }
 
-fn trusted(ask: bool) -> bool {
-    // SAFETY: a dictionary of one constant, made and let go.
-    unsafe {
-        if !ask {
-            return AXIsProcessTrustedWithOptions(std::ptr::null());
+/// macOS 27.3's way to ask about every app, not just some: an option and its
+/// value. Nothing before it has them.
+fn every_app() -> Option<(*const c_void, *const c_void)> {
+    let constant = |name: &std::ffi::CStr| {
+        // SAFETY: a lookup by name, of a constant that holds a CFStringRef.
+        unsafe {
+            let p = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) as *const *const c_void;
+            p.as_ref().copied()
         }
-        let options = CFDictionaryCreate(std::ptr::null(), &kAXTrustedCheckOptionPrompt, &kCFBooleanTrue, 1, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks);
+    };
+    Some((constant(c"kAXTrustedCheckOptionTargetBundleIdentifier")?, constant(c"kAXTrustedCheckTargetAllApplications")?))
+}
+
+/// From 27.3, macOS never shows an app like ours its message, nor lists it
+/// until a person adds it. Its page has another name too.
+pub fn adds_by_hand() -> bool {
+    every_app().is_some()
+}
+
+fn trusted(ask: bool) -> bool {
+    // SAFETY: a dictionary of constants, made and let go.
+    unsafe {
+        let (mut keys, mut values) = (Vec::new(), Vec::new());
+        // Without it, being let into one app would count as all of them.
+        if let Some((key, value)) = every_app() {
+            keys.push(key);
+            values.push(value);
+        }
+        if ask {
+            keys.push(kAXTrustedCheckOptionPrompt);
+            values.push(kCFBooleanTrue);
+        }
+        let options = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), keys.len() as isize, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks);
         let ok = AXIsProcessTrustedWithOptions(options);
         CFRelease(options);
         ok
@@ -493,6 +519,32 @@ pub fn ask_permission(what: crate::Permission) {
     }
     if !never_asked {
         open_privacy(what);
+    }
+}
+
+/// Makes a window of ours small, at the right of its screen and above others, so
+/// System Settings can be seen beside it. `None` puts it back in the middle, `w`
+/// by `h` either way. GPUI hears of it at once, so not from inside anything of its.
+///
+/// # Safety
+/// `view` is its live NSView, on the main thread.
+pub unsafe fn set_beside(view: *mut c_void, (w, h): (f32, f32), beside: bool) {
+    // SAFETY: the messages match the methods' types, and a nil window ignores them.
+    unsafe {
+        let get: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+        let level: extern "C" fn(*mut c_void, *mut c_void, isize) = std::mem::transmute(objc_msgSend as *const ());
+        let size: extern "C" fn(*mut c_void, *mut c_void, Point) = std::mem::transmute(objc_msgSend as *const ());
+        let window = get(view, sel_registerName(c"window".as_ptr()));
+        level(window, sel_registerName(c"setLevel:".as_ptr()), if beside { 3 } else { 0 });
+        size(window, sel_registerName(c"setContentSize:".as_ptr()), Point { x: w as f64, y: h as f64 });
+        if beside {
+            let Some(near) = near_pointer() else { return };
+            let (_, top, right, bottom) = near.room;
+            let y = (top + (bottom - top - h) / 2.0).max(top + 8.0);
+            move_window(view, &near, (right - w - 16.0, y - 14.0, w, h));
+        } else {
+            get(window, sel_registerName(c"center".as_ptr()));
+        }
     }
 }
 
