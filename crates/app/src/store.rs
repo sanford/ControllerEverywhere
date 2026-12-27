@@ -78,6 +78,11 @@ pub fn path() -> PathBuf {
     dir.join("ControllerEverywhere").join("settings.json")
 }
 
+/// Where everything of ours is kept.
+pub fn folder() -> PathBuf {
+    path().parent().unwrap_or(Path::new(".")).into()
+}
+
 /// Whether this is the first time. Only once: it leaves the defaults behind.
 pub fn first_run(path: &Path) -> bool {
     !path.exists() && Chosen::default().save(path).is_ok()

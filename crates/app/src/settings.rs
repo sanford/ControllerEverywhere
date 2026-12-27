@@ -17,12 +17,16 @@ use crate::store::{self, Chosen, DEAD_ZONE, PRECISE, Range, SPEED};
 gpui_kit::actions!(settings, [Close]);
 
 /// The app's side: opens the window, or brings the open one to the front.
-#[derive(Default)]
-pub struct Opener(Option<Child>);
+pub struct Opener(&'static str, Option<Child>);
 
 impl Opener {
+    /// `window` is the argument that has this program be that window.
+    pub fn new(window: &'static str) -> Self {
+        Self(window, None)
+    }
+
     pub fn open(&mut self) {
-        if let Some(c) = &mut self.0
+        if let Some(c) = &mut self.1
             && matches!(c.try_wait(), Ok(None))
         {
             ce_platform::let_front(c.id());
@@ -30,19 +34,19 @@ impl Opener {
                 return;
             }
         }
-        let child = std::env::current_exe().and_then(|exe| Command::new(exe).arg("--settings").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn());
+        let child = std::env::current_exe().and_then(|exe| Command::new(exe).arg(self.0).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn());
         match child {
             Ok(c) => {
                 ce_platform::let_front(c.id());
-                self.0 = Some(c);
+                self.1 = Some(c);
             }
-            Err(e) => eprintln!("settings didn't open: {e}"),
+            Err(e) => eprintln!("{} didn't open: {e}", self.0),
         }
     }
 }
 
 /// Easy to hit with a stick.
-const BIG: Pixels = px(44.0);
+pub const BIG: Pixels = px(44.0);
 /// Everything fits without scrolling.
 pub const HEIGHT: f32 = 928.0;
 
@@ -99,7 +103,7 @@ impl SettingsWindow {
                 cx.new(|_| SliderState::new().min(r.range.0).max(r.range.1).step(r.range.2).default_value(v))
             })
             .collect();
-        let mut heard: Vec<_> = (sliders.iter().enumerate())
+        let heard: Vec<_> = (sliders.iter().enumerate())
             .map(|(i, s)| {
                 cx.subscribe(s, move |me: &mut Self, _, e: &SliderEvent, cx| {
                     if let SliderEvent::Change(v) = e {
@@ -108,7 +112,6 @@ impl SettingsWindow {
                 })
             })
             .collect();
-        heard.push(cx.observe_window_appearance(window, |_, window, cx| look(Some(window), cx)));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let logo = |svg: &[u8]| std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
@@ -253,7 +256,7 @@ impl Render for SettingsWindow {
 }
 
 /// Light or dark as the system is, with the icon's coral.
-fn look(window: Option<&mut Window>, cx: &mut App) {
+pub fn look(window: Option<&mut Window>, cx: &mut App) {
     Theme::sync_system_appearance(window, cx);
     coral(cx);
 }
@@ -273,24 +276,34 @@ fn closing_keys() -> Vec<KeyBinding> {
 
 /// The second copy's whole life.
 pub fn run() {
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
+    show("ControllerEverywhere", (920.0, HEIGHT), (760.0, 400.0), || {}, |window, cx| SettingsWindow::new(store::path(), window, cx));
+}
+
+/// A window that is all this copy of the program does. `closed` is when a person
+/// closes it, and not when the app goes.
+pub fn show<V: Render>(title: &'static str, (w, h): (f32, f32), least: (f32, f32), closed: impl Fn() + 'static, make: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static) {
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         look(None, cx);
         cx.bind_keys(closing_keys());
         // Shorter on a TV with big scaling, and then it scrolls.
-        let room = cx.primary_display().map_or(px(HEIGHT), |d| d.bounds().size.height - px(100.0));
+        let room = cx.primary_display().map_or(px(h), |d| d.bounds().size.height - px(100.0));
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(920.0), px(HEIGHT).min(room)), cx)),
-            window_min_size: Some(size(px(760.0), px(400.0))),
-            titlebar: Some(TitlebarOptions { title: Some("ControllerEverywhere".into()), ..Default::default() }),
+            window_bounds: Some(WindowBounds::centered(None, size(px(w), px(h).min(room)), cx)),
+            window_min_size: Some(size(px(least.0), px(least.1))),
+            titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             ..Default::default()
         };
         let opened = gpui_kit::open_window(options, cx, |window, cx| {
-            window.on_window_should_close(cx, |_, cx| {
+            window.on_window_should_close(cx, move |_, cx| {
+                closed();
                 cx.quit();
                 true
             });
-            cx.new(|cx| SettingsWindow::new(store::path(), window, cx))
+            cx.new(|cx| {
+                cx.observe_window_appearance(window, |_, window, cx| look(Some(window), cx)).detach();
+                make(window, cx)
+            })
         });
         let (tell, told) = async_channel::unbounded();
         std::thread::spawn(move || {
@@ -304,7 +317,7 @@ pub fn run() {
             let window = match opened.await {
                 Ok((w, _)) => w,
                 Err(e) => {
-                    eprintln!("no settings window: {e}");
+                    eprintln!("no window: {e}");
                     std::process::exit(1);
                 }
             };

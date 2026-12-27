@@ -43,6 +43,13 @@ unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(options: u32, relative_to: u32) -> *const c_void;
     fn CGRectMakeWithDictionaryRepresentation(dictionary: *const c_void, rect: *mut Rect) -> bool;
 }
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOHIDCheckAccess(request: u32) -> u32;
+    fn IOHIDRequestAccess(request: u32) -> bool;
+}
+/// `kIOHIDRequestTypeListenEvent`.
+const LISTEN: u32 = 1;
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> bool;
@@ -463,9 +470,39 @@ pub fn allowed() -> bool {
     trusted(false)
 }
 
-/// Has macOS show its own prompt for that.
-pub fn ask_permission() {
-    trusted(true);
+/// Whether macOS lets this app read what says it's a mouse or a keyboard.
+pub fn may_listen() -> bool {
+    // SAFETY: a plain question.
+    unsafe { IOHIDCheckAccess(LISTEN) == 0 }
+}
+
+/// Puts the app in System Settings' list, with macOS's own message where it
+/// still has one to show. It skips it soon after another was denied, so the list
+/// is opened too, unless that message will lead there.
+pub fn ask_permission(what: crate::Permission) {
+    // SAFETY: a plain question, then a plain request.
+    let never_asked = what == crate::Permission::InputMonitoring && unsafe { IOHIDCheckAccess(LISTEN) == 2 };
+    match what {
+        crate::Permission::Accessibility => {
+            trusted(true);
+        }
+        crate::Permission::InputMonitoring => {
+            // SAFETY: as above.
+            unsafe { IOHIDRequestAccess(LISTEN) };
+        }
+    }
+    if !never_asked {
+        open_privacy(what);
+    }
+}
+
+/// System Settings, at the list for it.
+pub fn open_privacy(what: crate::Permission) {
+    let list = match what {
+        crate::Permission::Accessibility => "Privacy_Accessibility",
+        crate::Permission::InputMonitoring => "Privacy_ListenEvent",
+    };
+    let _ = std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{list}")).status();
 }
 
 pub fn prepare() {}

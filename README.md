@@ -31,7 +31,7 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
 
 Both are signed by Awesome Machinery, LLC. It's new, so Windows may still say it doesn't recognize it.
 
-Settings opens the first time you start it. Turn on **Start when you sign in** there, and the controller is ready whenever the computer is.
+Setup opens the first time you start it. Leave **Start when you sign in** on there, and the controller is ready whenever the computer is.
 
 **To remove it** on Windows, uninstall it in Settings › Apps, which removes its settings too. On a Mac, turn off Start when you sign in, quit it, and drag it to the Trash.
 
@@ -121,7 +121,7 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 - **Games** from Steam, Epic, GOG and Xbox are known by where they're installed, and on a Mac, any app that says it's a game and fills the screen. So far it's been tried with a Steam game on Windows.
 - **Other games and emulators:** press View and Menu once while one fills the screen, and it remembers. It stays on in browsers and video players.
 - **With Steam open,** Steam may also use View and Menu, to leave a game and go back to it.
-- **On a Mac,** allow it in System Settings › Privacy & Security › Accessibility. macOS asks the first time.
+- **On a Mac,** it needs your permission in System Settings › Privacy & Security: **Accessibility** to move the pointer and type, and **Input Monitoring** too for a Steam controller. Setup takes you to both the first time.
 - **On Windows,** it can't yet work in admin prompts, or in programs run as administrator. We've tested a way to do admin prompts, and it's on the way.
 - **Controllers:** used so far with an Xbox Elite 2 on Windows. Others that [SDL](https://www.libsdl.org) knows should work. If yours doesn't, please open an issue.
 - **Suggestions** are in English for now. You can turn them off in settings.

@@ -45,4 +45,13 @@ pub struct Front {
     pub game: bool,
 }
 
-pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, end_other, float, front, game_folders, let_front, mouse_down, move_window, near, near_pointer, prepare, release, running, started, stay_responsive};
+/// What macOS makes a person allow. Everywhere else it's all allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    /// To move the pointer and press keys.
+    Accessibility,
+    /// To read a controller that also says it's a mouse, as Steam's do.
+    InputMonitoring,
+}
+
+pub use os::{Focus, Output, Quiet, SingleInstance, allowed, ask_permission, detach, end_other, float, front, game_folders, let_front, may_listen, mouse_down, move_window, near, near_pointer, open_privacy, prepare, release, running, started, stay_responsive};

@@ -471,7 +471,11 @@ pub fn release(what: Hold) {
 pub fn allowed() -> bool {
     true
 }
-pub fn ask_permission() {}
+pub fn may_listen() -> bool {
+    true
+}
+pub fn ask_permission(_: crate::Permission) {}
+pub fn open_privacy(_: crate::Permission) {}
 
 /// Before anything else: real pixels, on every screen.
 pub fn prepare() {

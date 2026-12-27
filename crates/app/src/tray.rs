@@ -13,6 +13,8 @@ pub struct Tray {
 
 pub enum Chosen {
     Pause,
+    /// What's still to allow.
+    Setup,
     Settings,
     Quit,
 }
@@ -42,7 +44,9 @@ fn says(s: &Status) -> String {
     if let Some(p) = &s.problem {
         p.clone()
     } else if !s.allowed {
-        "Needs Accessibility permission in System Settings".into()
+        "Allow Accessibility to start…".into()
+    } else if s.deaf && s.pads.is_empty() {
+        "Allow Input Monitoring for your Steam controller…".into()
     } else if s.pads.is_empty() {
         "No controller connected".into()
     } else if let Some(game) = s.game.as_ref().filter(|_| s.paused) {
@@ -61,7 +65,7 @@ impl Tray {
         let hint = MenuItem::new("View + Menu pauses and resumes", false, None);
         let menu = Menu::new();
         menu.append_items(&[&line, &PredefinedMenuItem::separator(), &pause, &hint, &PredefinedMenuItem::separator(), &settings, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
-        let (pause_id, settings_id, quit_id) = (pause.id().clone(), settings.id().clone(), quit.id().clone());
+        let (line_id, pause_id, settings_id, quit_id) = (line.id().clone(), pause.id().clone(), settings.id().clone(), quit.id().clone());
         // On Windows a click opens settings and a right-click the menu. On a
         // Mac either opens the menu, as menu bar icons do.
         let menu_on_click = cfg!(target_os = "macos");
@@ -74,6 +78,8 @@ impl Tray {
         MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
             if e.id == pause_id {
                 chosen(Chosen::Pause);
+            } else if e.id == line_id {
+                chosen(Chosen::Setup);
             } else if e.id == settings_id {
                 chosen(Chosen::Settings);
             } else if e.id == quit_id {
@@ -87,6 +93,7 @@ impl Tray {
     pub fn show(&self, s: &Status) {
         let says = says(s);
         self.line.set_text(&says);
+        self.line.set_enabled(s.needs());
         self.pause.set_text(if s.paused { "Resume" } else { "Pause" });
         // Windows cuts a longer one off at 127.
         let tip: String = format!("ControllerEverywhere\n{says}").chars().take(120).collect();

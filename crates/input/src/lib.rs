@@ -58,11 +58,12 @@ fn axis(a: SDL_GamepadAxis) -> Option<Axis> {
 }
 
 impl Controllers {
-    pub fn new() -> Result<Self, String> {
+    /// `steam`: whether Steam's controllers may be read. See `read_steam`.
+    pub fn new(steam: bool) -> Result<Self, String> {
         // SAFETY: plain SDL set-up, on the thread that will use it.
         unsafe {
             SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, c"1".as_ptr());
-            SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, c"1".as_ptr());
+            SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, if steam { c"1" } else { c"0" }.as_ptr());
             // Ctrl+C is the app's to handle.
             SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, c"1".as_ptr());
             #[cfg(target_os = "macos")]
@@ -82,6 +83,24 @@ impl Controllers {
             }
         }
         Ok(Self { open: BTreeMap::new(), _here: PhantomData })
+    }
+
+    /// Steam's controllers also say they're a mouse. On a Mac that takes a
+    /// permission, and trying without it makes macOS refuse us others as well.
+    pub fn read_steam(&mut self) {
+        // SAFETY: SDL looks again, on its own thread.
+        unsafe { SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, c"1".as_ptr()) };
+    }
+
+    /// Whether one of Valve's controllers is plugged in, found without opening it.
+    pub fn steam_is_here(&self) -> bool {
+        const VALVE: u16 = 0x28de;
+        // SAFETY: a list made and let go.
+        unsafe {
+            let list = SDL_hid_enumerate(VALVE, 0);
+            SDL_hid_free_enumeration(list);
+            !list.is_null()
+        }
     }
 
     /// Everything that's happened since the last call.
@@ -150,7 +169,7 @@ mod tests {
     #[test]
     fn a_pretend_controller_comes_through() {
         std::thread::spawn(|| unsafe {
-            let mut c = Controllers::new().unwrap();
+            let mut c = Controllers::new(false).unwrap();
             let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
             desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
             desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;

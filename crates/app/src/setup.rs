@@ -1,0 +1,391 @@
+//! Setting up, the first time: a few pages in one window, after SuperCapture's.
+//! Welcome; what macOS makes a person allow, if anything's still off; then the
+//! buttons to start with. It's a third copy of this program, like settings.
+//!
+//! Allow opens System Settings at its list, and the row waits: macOS tells no
+//! one when that changes, so it's looked at again every second.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ce_platform::Permission;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _};
+use gpui_kit::*;
+
+use crate::one;
+use crate::settings::{self, BIG, Close};
+
+/// There from the first start until setup is done or closed, so starting again
+/// partway, as macOS can ask for, goes on from there.
+const GOING: &str = "setting-up";
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+pub const SIZE: (f32, f32) = (880.0, 600.0);
+
+pub fn begin(folder: &Path) {
+    let _ = std::fs::write(folder.join(GOING), "welcome");
+}
+
+pub fn going(folder: &Path) -> bool {
+    folder.join(GOING).exists()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Welcome,
+    Permissions,
+    Ready,
+}
+
+struct Row {
+    what: Permission,
+    on: bool,
+    /// System Settings was opened for it, and it's not on yet.
+    waiting: bool,
+}
+
+pub struct Setup {
+    folder: PathBuf,
+    pages: Vec<Page>,
+    at: usize,
+    rows: [Row; 2],
+    /// As Ready shows it, and made so at the end. `None` where it can't be offered.
+    login: Option<bool>,
+    problem: Option<String>,
+    icon: std::sync::Arc<Image>,
+    focus: FocusHandle,
+    _looking: Task<()>,
+}
+
+fn is_on(what: Permission) -> bool {
+    match what {
+        Permission::Accessibility => ce_platform::allowed(),
+        Permission::InputMonitoring => ce_platform::may_listen(),
+    }
+}
+
+/// Where to start, and what's to come.
+fn pages(going: Option<&str>, accessibility: bool, listening: bool) -> (Vec<Page>, usize) {
+    let mut pages = vec![Page::Welcome];
+    if !(accessibility && listening) {
+        pages.push(Page::Permissions);
+    }
+    pages.push(Page::Ready);
+    // Opened later for a permission alone, or started again after one.
+    let at = usize::from(going != Some("welcome"));
+    (pages, at)
+}
+
+impl Setup {
+    pub fn new(folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let rows = [Permission::Accessibility, Permission::InputMonitoring].map(|what| Row { what, on: is_on(what), waiting: false });
+        let going = std::fs::read_to_string(folder.join(GOING)).ok();
+        let (pages, at) = pages(going.as_deref(), rows[0].on, rows[1].on);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let looking = cx.spawn(async move |me, cx| {
+            loop {
+                cx.background_executor().timer(LOOK_EVERY).await;
+                if me.update(cx, |me: &mut Self, cx| me.look(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            folder,
+            pages,
+            at,
+            rows,
+            // On to begin with. Later, as it is.
+            login: ce_platform::starts_at_login().map(|on| on || going.is_some()),
+            problem: None,
+            icon: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec())),
+            focus,
+            _looking: looking,
+        }
+    }
+
+    /// For pictures of it: a page, with nothing allowed yet or the first waiting.
+    #[allow(dead_code)]
+    pub fn pose(&mut self, page: Page, on: [bool; 2], waiting: bool) {
+        self.pages = vec![Page::Welcome, Page::Permissions, Page::Ready];
+        self.at = self.pages.iter().position(|p| *p == page).unwrap_or(0);
+        for (row, on) in self.rows.iter_mut().zip(on) {
+            row.on = on;
+        }
+        self.rows[0].waiting = waiting;
+        self.login = Some(true);
+        self._looking = Task::ready(());
+    }
+
+    fn page(&self) -> Page {
+        self.pages[self.at]
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        for row in &mut self.rows {
+            let on = is_on(row.what);
+            if on != row.on {
+                row.on = on;
+                row.waiting &= !on;
+                cx.notify();
+            }
+        }
+    }
+
+    fn allow(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.rows[i].waiting = true;
+        let what = self.rows[i].what;
+        cx.background_spawn(async move { ce_platform::ask_permission(what) }).detach();
+        cx.notify();
+    }
+
+    fn go(&mut self, to: usize, cx: &mut Context<Self>) {
+        self.at = to.min(self.pages.len() - 1);
+        if going(&self.folder) {
+            let _ = std::fs::write(self.folder.join(GOING), if self.at == 0 { "welcome" } else { "begun" });
+        }
+        cx.notify();
+    }
+
+    /// The app again, for a permission it only gets when it starts.
+    fn start_again(&mut self, cx: &mut Context<Self>) {
+        let Some(bundle) = std::env::current_exe().ok().and_then(|me| me.ancestors().nth(3).map(PathBuf::from)).filter(|b| b.extension().is_some_and(|e| e == "app")) else {
+            self.problem = Some("Quit ControllerEverywhere from the menu bar, then open it again.".into());
+            return cx.notify();
+        };
+        let _ = std::fs::write(self.folder.join(GOING), "begun");
+        let mut again = std::process::Command::new("/bin/sh");
+        again.args(["-c", "sleep 2; exec /usr/bin/open \"$0\""]).arg(bundle).stdin(std::process::Stdio::null());
+        ce_platform::detach(&mut again);
+        if again.spawn().is_ok() {
+            // Which ends this window too.
+            one::ask(&self.folder, one::Asked::Quit);
+        }
+    }
+
+    fn finish(&mut self, then_settings: bool, cx: &mut Context<Self>) {
+        if let Some(on) = self.login
+            && ce_platform::starts_at_login() != Some(on)
+            && let Err(e) = ce_platform::start_at_login(on)
+        {
+            // Said once, and then it's let go.
+            self.problem = Some(format!("Starting when you sign in: {e}"));
+            self.login = None;
+            return cx.notify();
+        }
+        if then_settings {
+            one::ask(&self.folder, one::Asked::Settings);
+        }
+        self.close(cx);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        done(&self.folder);
+        cx.quit();
+    }
+
+    fn row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let row = &self.rows[i];
+        let (name, about) = match row.what {
+            Permission::Accessibility => ("Accessibility", "Moves the pointer, clicks and types for you."),
+            Permission::InputMonitoring => ("Input Monitoring", "It also acts as a mouse, so macOS asks."),
+        };
+        let quiet = cx.theme().muted_foreground;
+        let end = if row.on {
+            div().h(BIG).flex().items_center().font_weight(FontWeight::SEMIBOLD).text_color(cx.theme().success).child("✓ On").into_any_element()
+        } else {
+            Button::new(("allow", i)).outline().h(BIG).px_5().label("Allow").accessibility_label(format!("Allow {name}")).on_click(cx.listener(move |me, _, _, cx| me.allow(i, cx))).into_any_element()
+        };
+        let again = (row.waiting && row.what == Permission::InputMonitoring).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child("Turned it on, and still waiting?")
+                .child(Button::new("again").outline().h(px(36.0)).label("Start Again").on_click(cx.listener(|me, _, _, cx| me.start_again(cx))))
+        });
+        let waiting = row.waiting.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_sm()
+                .text_color(quiet)
+                .child("Turn on ControllerEverywhere in System Settings. This page notices.")
+                .child("Not in the list? Press +, then choose it in Applications.")
+                .children(again)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(div().flex_1().min_w_0().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(name)).child(div().text_color(quiet).child(about)))
+                    .child(end),
+            )
+            .children(waiting)
+    }
+
+    fn words(&self, cx: &mut Context<Self>) -> Div {
+        let quiet = cx.theme().muted_foreground;
+        let heading = |s: &'static str| div().text_3xl().line_height(relative(1.2)).font_weight(FontWeight::BOLD).child(s);
+        let lead = |s: &'static str| div().text_lg().text_color(quiet).child(s);
+        let part = |s: &'static str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(quiet).child(s);
+        let body = div().flex().flex_col().gap_4();
+        match self.page() {
+            Page::Welcome => body.child(heading("Use your whole computer with a game controller.")).child(lead("Point, click, scroll and type, in every app. When a game starts, it steps aside.")),
+            Page::Permissions => body
+                .child(heading("Allow it on your Mac"))
+                .child(lead("Only you can turn this on. What you type is never saved or sent."))
+                .child(part("Needed"))
+                .child(self.row(0, cx))
+                .child(part("Needed for a Steam controller"))
+                .child(self.row(1, cx)),
+            Page::Ready => {
+                let login = self.login.map(|on| {
+                    div()
+                        .id("login")
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(BIG)
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |me, _, _, cx| {
+                            me.login = Some(!on);
+                            cx.notify();
+                        }))
+                        .child("Start when you sign in")
+                        .child(Switch::new("login-switch").checked(on).accessibility_label("Start when you sign in").on_change(cx.listener(|me, on: &bool, _, cx| {
+                            cx.stop_propagation();
+                            me.login = Some(*on);
+                            cx.notify();
+                        })))
+                });
+                let icon = if cfg!(target_os = "macos") { "Its icon in the menu bar has settings and every button." } else { "Its icon near the clock has settings and every button." };
+                body.child(heading("You're ready")).child(lead("Push the left stick, and the pointer moves.")).child(lead(icon)).children(login)
+            }
+        }
+    }
+
+    fn art(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let card = || div().w_full().p_5().rounded_xl().bg(theme.background).border_1().border_color(theme.border).shadow_md();
+        match self.page() {
+            Page::Welcome => img(self.icon.clone()).size(px(220.0)).into_any_element(),
+            // The line to look for in System Settings.
+            Page::Permissions => {
+                let on = self.rows[0].on;
+                card()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(img(self.icon.clone()).size(px(32.0)))
+                    .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("ControllerEverywhere"))
+                    .child(
+                        div()
+                            .w(px(44.0))
+                            .h(px(26.0))
+                            .p(px(3.0))
+                            .pl(px(if on { 21.0 } else { 3.0 }))
+                            .rounded_full()
+                            .bg(if on { theme.primary } else { theme.muted_foreground.opacity(0.35) })
+                            .child(div().size(px(20.0)).rounded_full().bg(white())),
+                    )
+                    .into_any_element()
+            }
+            Page::Ready => {
+                let buttons = [("Left stick", "Move the pointer"), ("Right stick", "Scroll"), ("A", "Click"), ("Press left stick", "Open the keyboard"), ("View + Menu", "Pause and resume")];
+                card()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .children(buttons.map(|(button, does)| div().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(button)).child(div().text_color(theme.muted_foreground).child(does))))
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+/// Finished with, however: it doesn't open by itself again.
+fn done(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(GOING));
+}
+
+impl Render for Setup {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (page, at) = (self.page(), self.at);
+        let words = self.words(cx);
+        let art = self.art(cx);
+        let button = |id: &'static str, says: &'static str| Button::new(id).h(BIG).px_5().label(says);
+        let back = (at > 0).then(|| button("back", "Back").outline().on_click(cx.listener(move |me, _, _, cx| me.go(at - 1, cx))));
+        let other = match page {
+            Page::Welcome => None,
+            Page::Permissions if self.rows[0].on => None,
+            Page::Permissions => Some(button("later", "Set Up Later").outline().on_click(cx.listener(|me, _, _, cx| me.close(cx)))),
+            Page::Ready => Some(button("settings", "Open Settings").outline().on_click(cx.listener(|me, _, _, cx| me.finish(true, cx)))),
+        };
+        let next = match page {
+            Page::Welcome => button("next", "Get Started").on_click(cx.listener(move |me, _, _, cx| me.go(at + 1, cx))),
+            Page::Permissions => button("next", "Continue").disabled(!self.rows[0].on).on_click(cx.listener(move |me, _, _, cx| me.go(at + 1, cx))),
+            Page::Ready => button("next", "Done").on_click(cx.listener(|me, _, _, cx| me.finish(false, cx))),
+        };
+        let theme = cx.theme();
+        let dashes = (0..self.pages.len()).map(|i| div().w(px(28.0)).h(px(4.0)).rounded_full().bg(if i <= at { theme.primary } else { theme.border }));
+        div()
+            .id("setup")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|me, _: &Close, _, cx| me.close(cx)))
+            .size_full()
+            .flex()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .text_base()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .p(px(36.0))
+                    .child(div().id("words").flex_1().min_h_0().overflow_y_scroll().child(words).children(self.problem.clone().map(|p| div().mt_4().text_color(theme.danger).child(p))))
+                    .child(div().flex().gap_3().pt_5().children(back).child(div().flex_1()).children(other).child(next.primary()))
+                    .child(div().flex().gap_1p5().pt_6().children(dashes)),
+            )
+            .child(div().w(px(340.0)).flex_none().h_full().p(px(32.0)).flex().items_center().justify_center().bg(rgb(0xFF6B4A)).child(art))
+    }
+}
+
+/// The third copy's whole life.
+pub fn run() {
+    let folder = crate::store::folder();
+    let closed = folder.clone();
+    settings::show("Set Up ControllerEverywhere", SIZE, (760.0, 480.0), move || done(&closed), move |window, cx| Setup::new(folder, window, cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn it_starts_where_its_needed() {
+        use Page::*;
+        assert_eq!(pages(Some("welcome"), false, false), (vec![Welcome, Permissions, Ready], 0));
+        // Windows, or a Mac that already allows both.
+        assert_eq!(pages(Some("welcome"), true, true), (vec![Welcome, Ready], 0));
+        // Started again after allowing the last of them.
+        assert_eq!(pages(Some("begun"), true, true), (vec![Welcome, Ready], 1));
+        assert_eq!(pages(Some("begun"), true, false), (vec![Welcome, Permissions, Ready], 1));
+        // From the menu bar, months later.
+        assert_eq!(pages(None, false, true), (vec![Welcome, Permissions, Ready], 1));
+    }
+}

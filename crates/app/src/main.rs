@@ -11,6 +11,7 @@ mod guard;
 mod keys;
 mod one;
 mod settings;
+mod setup;
 mod store;
 mod tray;
 
@@ -44,8 +45,11 @@ fn main() {
     if std::env::args().any(|a| a == "--settings") {
         return settings::run();
     }
+    if std::env::args().any(|a| a == "--setup") {
+        return setup::run();
+    }
     let dry = std::env::args().any(|a| a == "--dry-run");
-    let Some(_only) = one::take(store::path().parent().unwrap_or(std::path::Path::new("."))) else { return };
+    let Some(_only) = one::take(&store::folder()) else { return };
     let app = gpui_platform::application();
     // On a Mac, an app with no Dock icon that isn't brought to the front.
     #[cfg(target_os = "macos")]
@@ -68,13 +72,22 @@ fn main() {
             let _ = ended.send_blocking(None);
         });
         let menu = ask.clone();
-        let opener = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::default()));
-        // Nobody looks for a new icon by the clock, so show them settings.
-        if !dry && store::first_run(&store::path()) {
-            opener.lock().unwrap_or_else(|e| e.into_inner()).open();
+        let opener = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--settings")));
+        let setup = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--setup")));
+        // Nobody looks for a new icon by the clock, so show them around.
+        let mut shown = false;
+        if !dry {
+            if store::first_run(&store::path()) {
+                setup::begin(&store::folder());
+            }
+            if setup::going(&store::folder()) {
+                setup.lock().unwrap_or_else(|e| e.into_inner()).open();
+                shown = true;
+            }
         }
+        let allow = setup.clone();
         let (quit, opens) = (ask.clone(), opener.clone());
-        one::listen(store::path().parent().unwrap_or(std::path::Path::new(".")).into(), move |asked| match asked {
+        one::listen(store::folder(), move |asked| match asked {
             one::Asked::Quit => {
                 if quit.send(Ask::Quit).is_err() {
                     std::process::exit(0);
@@ -83,6 +96,9 @@ fn main() {
             one::Asked::Settings => opens.lock().unwrap_or_else(|e| e.into_inner()).open(),
         });
         let tray = Tray::new(move |c| {
+            if matches!(c, Chosen::Setup) {
+                return allow.lock().unwrap_or_else(|e| e.into_inner()).open();
+            }
             if matches!(c, Chosen::Settings) {
                 return opener.lock().unwrap_or_else(|e| e.into_inner()).open();
             }
@@ -107,6 +123,11 @@ fn main() {
                 match said {
                     Some(s) => {
                         problem = s.problem.is_some();
+                        // Without it nothing would happen, and nothing say why.
+                        if s.needs() && !shown && !dry {
+                            shown = true;
+                            setup.lock().unwrap_or_else(|e| e.into_inner()).open();
+                        }
                         tray.show(&s);
                     }
                     // Kept up, so the reason can be read.

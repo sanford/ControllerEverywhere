@@ -75,6 +75,11 @@ fn heard(folder: &Path) -> bool {
     false
 }
 
+/// Asks the running copy, from a window of its own.
+pub fn ask(folder: &Path, what: Asked) {
+    let _ = std::fs::write(folder.join(ASK), if what == Asked::Quit { "quit" } else { "settings" });
+}
+
 fn asked(folder: &Path) -> Option<Asked> {
     let file = folder.join(ASK);
     let asked = match std::fs::read_to_string(&file).ok()?.as_str() {

@@ -16,11 +16,20 @@ use crate::store::{self, Watch};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub allowed: bool,
+    /// A Steam controller is here, and macOS won't let us read it yet.
+    pub deaf: bool,
     pub paused: bool,
     /// What it paused for by itself.
     pub game: Option<String>,
     pub pads: Vec<String>,
     pub problem: Option<String>,
+}
+
+impl Status {
+    /// There's something to allow before it works.
+    pub fn needs(&self) -> bool {
+        self.problem.is_none() && (!self.allowed || self.deaf && self.pads.is_empty())
+    }
 }
 
 pub enum Ask {
@@ -39,7 +48,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     let mut guard = Guard::start(dry);
     let quiet = Quiet::start();
     let (mut keyboard, mut focus, mut opened) = (Keyboard::default(), Focus::default(), None);
-    let mut pads = match Controllers::new() {
+    let mut pads = match Controllers::new(ce_platform::may_listen()) {
         Ok(c) => c,
         Err(e) => return tell(Status { allowed: true, problem: Some(format!("Controllers can't be read: {e}")), ..Default::default() }),
     };
@@ -49,9 +58,8 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
     let mut held: Vec<Hold> = Vec::new();
     let start = Instant::now();
     let (mut said, mut allowed, mut checked) = (None, dry || ce_platform::allowed(), Instant::now());
-    if !allowed {
-        ce_platform::ask_permission();
-    }
+    let mut listens = ce_platform::may_listen();
+    let mut deaf = !listens && pads.steam_is_here();
     loop {
         while let Ok(ask) = asks.try_recv() {
             match ask {
@@ -121,10 +129,17 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         output.settle();
         held = engine.held().collect();
         guard.say(held.iter().copied());
-        if checked.elapsed() > Duration::from_secs(if allowed { 5 } else { 1 }) {
+        if checked.elapsed() > Duration::from_secs(if allowed && !deaf { 5 } else { 1 }) {
             (allowed, checked) = (dry || ce_platform::allowed(), Instant::now());
+            if !listens {
+                listens = ce_platform::may_listen();
+                if listens {
+                    pads.read_steam();
+                }
+                deaf = !listens && pads.steam_is_here();
+            }
         }
-        let status = Status { allowed, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), problem: None };
+        let status = Status { allowed, deaf, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), problem: None };
         if said.as_ref() != Some(&status) {
             // Windows gets its own controller navigation back whenever we're not driving.
             quiet.set(!status.paused && !status.pads.is_empty());
