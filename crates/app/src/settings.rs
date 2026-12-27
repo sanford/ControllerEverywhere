@@ -227,7 +227,7 @@ impl SettingsWindow {
             .flex_col()
             .gap_3()
             .text_color(cx.theme().muted_foreground)
-            .children(Some(self.turning()).filter(|t| !t.is_empty()).map(|t| hint(t, "Tabs")))
+            .children(Some(self.turning()).filter(|t| !t.is_empty()).map(|t| hint(t, "Switch Tabs")))
             .child(hint(vec![move_by], "Move"))
             .children(on(Action::Click).map(|b| hint(vec![b], "Choose")))
             .children(on(Action::RightClick).filter(|_| self.changing.is_some()).map(|b| hint(vec![b], "Back")))
