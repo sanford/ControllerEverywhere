@@ -95,7 +95,10 @@ jobs:
             --mainExe ControllerEverywhere.exe --skipVeloAppCheck --icon $icon --shortcuts StartMenuRoot `
             --noPortable --outputDir "$env:RUNNER_TEMP\out" --azureTrustedSignFile $meta
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item "$env:RUNNER_TEMP\out\ControllerEverywhere-win-Setup.exe" "$env:RUNNER_TEMP\ControllerEverywhere-Setup.exe"
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\release" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\out\ControllerEverywhere-win-Setup.exe" "$env:RUNNER_TEMP\release\ControllerEverywhere-Setup.exe"
+          # What running copies update from.
+          Copy-Item "$env:RUNNER_TEMP\out\ControllerEverywhere-*-full.nupkg" "$env:RUNNER_TEMP\release"
       # The certificate lasts days. The timestamp keeps the signature good after.
       # The installer, and every program it puts on the computer.
       - name: Check the signatures
@@ -105,7 +108,7 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\package.zip" "$env:RUNNER_TEMP\package"
           $inside = @(Get-ChildItem -Recurse "$env:RUNNER_TEMP\package" -Include *.exe, *.dll)
           if ($inside.Name -notcontains 'ControllerEverywhere.exe') { throw "the package has no ControllerEverywhere.exe" }
-          foreach ($f in @(Get-Item "$env:RUNNER_TEMP\ControllerEverywhere-Setup.exe") + $inside) {
+          foreach ($f in @(Get-Item "$env:RUNNER_TEMP\release\ControllerEverywhere-Setup.exe") + $inside) {
             $s = Get-AuthenticodeSignature $f.FullName
             Write-Host "$($f.Name)  $($s.Status)  $($s.SignerCertificate.Subject)  timestamped by: $($s.TimeStamperCertificate.Subject)"
             if ($s.Status -ne 'Valid') { throw "not validly signed: $($s.StatusMessage)" }
@@ -115,7 +118,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-signed
-          path: ${{ runner.temp }}\ControllerEverywhere-Setup.exe
+          path: ${{ runner.temp }}\release
           if-no-files-found: error
 
   draft:
@@ -134,4 +137,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" ControllerEverywhere-Setup.exe --draft --verify-tag --generate-notes --title "ControllerEverywhere ${GITHUB_REF_NAME#v}"
+        run: gh release create "$GITHUB_REF_NAME" ControllerEverywhere-Setup.exe ControllerEverywhere-*-full.nupkg --draft --verify-tag --generate-notes --title "ControllerEverywhere ${GITHUB_REF_NAME#v}"

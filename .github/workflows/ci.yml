@@ -33,3 +33,17 @@ jobs:
       - run: rustup default 1.100
       - run: cargo test --locked --release
       - run: cargo clippy --locked --release --all-targets -- -D warnings
+
+  # The app installs, updates itself, and goes back from a version that won't run.
+  update:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100 --profile minimal
+      - run: rustup default 1.100
+      - run: dotnet tool install vpk --tool-path "$env:RUNNER_TEMP\vpk-tool" --version 1.2.161
+      - run: ./scripts/try-update-windows.ps1 "$env:RUNNER_TEMP\vpk-tool\vpk.exe"

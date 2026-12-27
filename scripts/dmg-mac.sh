@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Puts target/bundle/ControllerEverywhere.app, made by bundle-mac.sh, in a DMG
-# beside a link to Applications to drag it to.
+# Puts the app in a DMG, beside a link to Applications to drag it to:
+#
+#   scripts/dmg-mac.sh APP DMG
 set -euo pipefail
 cd "$(dirname "$0")/.."
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-ditto target/bundle/ControllerEverywhere.app "$folder/ControllerEverywhere.app"
+ditto "$1" "$folder/ControllerEverywhere.app"
 ln -s /Applications "$folder/Applications"
-rm -f target/bundle/ControllerEverywhere.dmg
-hdiutil create -quiet -volname ControllerEverywhere -srcfolder "$folder" -format UDZO target/bundle/ControllerEverywhere.dmg
-echo target/bundle/ControllerEverywhere.dmg
+rm -f "$2"
+hdiutil create -quiet -volname ControllerEverywhere -srcfolder "$folder" -format UDZO "$2"
+echo "$2"

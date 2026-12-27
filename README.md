@@ -35,7 +35,7 @@ Setup opens the first time you start it. Leave **Start when you sign in** on the
 
 **To remove it** on Windows, uninstall it in Settings › Apps, which removes its settings too. On a Mac, turn off Start when you sign in, quit it, and drag it to the Trash.
 
-**To update,** install the newer version over the old one. Your settings stay. On a Mac, if it says the app is in use, quit it from the menu bar first.
+**It updates itself** once you haven't used the controller for a few minutes, and goes back to the version before if a new one doesn't run. You can turn that off in settings. Versions before 0.4 don't, so install the newer one over them. Your settings stay. On a Mac, if it says the app is in use, quit it from the menu bar first.
 
 ## What it does
 
