@@ -233,7 +233,7 @@ impl SettingsWindow {
         let chosen = self.chosen.buttons();
         let heading = |s: String| div().text_xl().font_weight(FontWeight::BOLD).child(s);
         let one = |me: &Self, (button, label): (Pad, &'static str), cx: &mut Context<Self>| me.line(label, says(chosen.get(button)), Some(Changing::One(button)), cx);
-        let back = |to: Option<Changing>, cx: &mut Context<Self>| Button::new("back").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx)));
+        let back = |to: Option<Changing>, cx: &mut Context<Self>| Button::new("all-buttons").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx)));
         let side = div().flex().flex_col();
         match self.changing {
             None => {
@@ -269,8 +269,8 @@ impl SettingsWindow {
             Some(Changing::Dpad) => side.gap_4().child(heading("D-pad".into())).child(div().children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
             Some(Changing::One(button)) => {
                 let now = chosen.get(button);
-                let choices = Action::ALL.iter().map(|(action, id)| {
-                    let (action, b) = (*action, Button::new(*id).h(BIG).w(px(172.0)).label(says(*action)));
+                let choices = Action::ALL.iter().enumerate().map(|(i, (action, _))| {
+                    let (action, b) = (*action, Button::new(("does", i)).h(BIG).w(px(172.0)).label(says(*action)));
                     let b = if action == now { b.primary().accessibility_label(format!("{}, chosen", says(action))) } else { b.outline() };
                     b.on_click(cx.listener(move |me, _, _, cx| me.assign(button, action, cx)))
                 });
