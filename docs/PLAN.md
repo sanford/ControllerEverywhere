@@ -291,9 +291,17 @@ Known limit to document: software that can create a virtual controller could sti
 **Back buttons and changing buttons**, set by the user 2026-12-26. Next after 0.3.1, in this order:
 
 1. **Back buttons work on the desktop** (built 2026-12-27, not yet tried by hand)**.** To start with: the upper two are left and right click, and the lower two open the keyboard and press Enter. While typing they're the letter, a space, close and Enter.
-2. **Every button can be changed**, back buttons included (built 2026-12-27: choose it in settings, then choose an action. In settings and setup the D-pad moves the pointer from control to control, and back and forward go through the tabs. Still to do: choosing a button by pressing it on the controller). There's always a way to pause and to reach settings, whatever's been changed.
+2. **Every button can be changed**, back buttons included (built 2026-12-27: choose it in settings, then choose an action. In settings and setup the D-pad moves the pointer from control to control, and back and forward go through the tabs. A button can also be chosen by pressing it on the controller). There's always a way to pause and to reach settings, whatever's been changed.
 
 3. **One-handed layouts** (built 2026-12-27, not yet tried by hand). Left and right are the same layout by position, one press at a time, and the other half does nothing. To find out from people who need it: whether pressing the stick to open the keyboard is too much of a challenge, and whether holding View or Menu for a second gets in the way in games.
+
+**Updates and Homebrew**, asked for by the user 2026-12-27. The same way as Alto, whose releases already do it, and simpler where one app allows:
+
+1. **Packages.** Windows' installer is made with Velopack already; the release keeps its update package too. On a Mac, Velopack packs our own `.app` with no installer of its own (`--noInst`), which puts its updater inside, and the DMG is made from what comes out.
+2. **Looking.** Soon after starting and every few hours, the app reads the newest release from GitHub. Settings has a switch, and nothing else uses the network.
+3. **Trusting.** Before anything is put in place, the program inside must be signed by Awesome Machinery, by Apple's certificate on a Mac and Microsoft's on Windows, and be newer than this one. So a changed release on GitHub alone isn't enough.
+4. **Installing.** Never while the controller is in use, a game is on or the keyboard is open. Velopack's updater replaces the app and starts it again. A new one that keeps stopping in its first minute is swapped back.
+5. **Homebrew.** Our own tap, written by the release script with the version and checksum, with `auto_updates true`. Homebrew's main list wants 225 stars when the owner submits, and a repository over 30 days old, so that's for later.
 
 - Fully usable with a controller, from the couch
 - Press a button on the controller to select it, then choose an action by name and category

@@ -3,7 +3,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use ce_core::{Engine, Hands, Hold, Input, Out};
+use ce_core::{Button, Engine, Hands, Hold, Input, Out};
 use ce_input::Controllers;
 use ce_platform::{Focus, Output, Quiet};
 
@@ -35,6 +35,8 @@ impl Status {
 
 pub enum Ask {
     TogglePause,
+    /// Tell of the next button pressed, and have it do nothing.
+    Listen(bool),
     Quit,
 }
 
@@ -45,7 +47,7 @@ const NO_PAD: Duration = Duration::from_millis(50);
 /// How long the keyboard waits to learn where the text is.
 const A_MOMENT: Duration = Duration::from_millis(200);
 
-pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
+pub fn run(asks: Receiver<Ask>, dry: bool, heard: impl Fn(Button), tell: impl Fn(Status)) {
     let mut guard = Guard::start(dry);
     let quiet = Quiet::start();
     let (mut keyboard, mut focus, mut opened) = (Keyboard::default(), Focus::default(), None);
@@ -65,6 +67,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
         while let Ok(ask) = asks.try_recv() {
             match ask {
                 Ask::TogglePause => engine.pause(!engine.paused(), None),
+                Ask::Listen(on) => engine.listen(on),
                 Ask::Quit => {
                     engine.release_all();
                     act(&mut engine, &mut output, &pads, allowed, dry);
@@ -86,6 +89,9 @@ pub fn run(asks: Receiver<Ask>, dry: bool, tell: impl Fn(Status)) {
             }
             engine.input(i, now);
         });
+        if let Some(button) = engine.heard() {
+            heard(button);
+        }
         for click in keyboard.clicks() {
             engine.clicked(click, now);
         }

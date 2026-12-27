@@ -61,9 +61,20 @@ fn main() {
         let (ask, asks) = channel();
         let (tell, told) = async_channel::unbounded::<Option<Status>>();
         let ended = tell.clone();
+        let hears = ask.clone();
+        // The window asks to be told of the next button pressed, or not to be
+        // after all. Once it's closed, it isn't asking.
+        let said = move |line: Option<&str>| {
+            let _ = hears.send(Ask::Listen(line == Some(settings::LISTEN)));
+        };
+        let opener = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--settings", said)));
+        let window = opener.clone();
+        let heard = move |button: ce_core::Button| {
+            window.lock().unwrap_or_else(|e| e.into_inner()).tell(button.name());
+        };
         std::thread::spawn(move || {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                driver::run(asks, dry, move |s| {
+                driver::run(asks, dry, heard, move |s| {
                     let _ = tell.send_blocking(Some(s));
                 })
             }));
@@ -74,8 +85,7 @@ fn main() {
             let _ = ended.send_blocking(None);
         });
         let menu = ask.clone();
-        let opener = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--settings")));
-        let setup = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--setup")));
+        let setup = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--setup", |_| {})));
         // Nobody looks for a new icon by the clock, so show them around.
         let mut shown = false;
         if !dry {

@@ -572,7 +572,7 @@ impl Render for Setup {
 pub fn run() {
     let folder = crate::store::folder();
     let closed = folder.clone();
-    settings::show("Set Up ControllerEverywhere", SIZE, (760.0, 480.0), move || done(&closed), move |window, cx| Setup::new(folder, window, cx));
+    settings::show("Set Up ControllerEverywhere", SIZE, (760.0, 480.0), move || done(&closed), |_, _, _| {}, move |window, cx| Setup::new(folder, window, cx));
 }
 
 #[cfg(test)]

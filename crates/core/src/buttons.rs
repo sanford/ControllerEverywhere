@@ -184,6 +184,15 @@ const BUTTONS: [(Button, &str, Action); 20] = [
 ];
 
 impl Button {
+    /// The name it's saved by.
+    pub fn name(self) -> &'static str {
+        BUTTONS.iter().find(|b| b.0 == self).map_or("", |b| b.1)
+    }
+
+    pub fn named(name: &str) -> Option<Button> {
+        BUTTONS.iter().find(|b| b.1 == name).map(|b| b.0)
+    }
+
     /// On the back, where only some controllers have any.
     pub fn is_paddle(self) -> bool {
         matches!(self, Button::UpperLeftPaddle | Button::UpperRightPaddle | Button::LowerLeftPaddle | Button::LowerRightPaddle)

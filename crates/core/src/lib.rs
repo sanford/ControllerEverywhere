@@ -199,6 +199,9 @@ pub struct Engine {
     capitals_clicked: bool,
     /// Where the keyboard was told to go: across, then down.
     shoves: Vec<(i8, i8)>,
+    /// The next button pressed is only to be told of.
+    listening: bool,
+    heard: Option<Button>,
     /// Since when a button has been scrolling.
     scrolling: Option<Duration>,
     last: Duration,
@@ -281,6 +284,15 @@ impl Engine {
     /// down.
     pub fn shoves(&mut self) -> Vec<(i8, i8)> {
         std::mem::take(&mut self.shoves)
+    }
+
+    /// Has the next button pressed do nothing but be `heard`.
+    pub fn listen(&mut self, on: bool) {
+        (self.listening, self.heard) = (on, None);
+    }
+
+    pub fn heard(&mut self) -> Option<Button> {
+        self.heard.take()
     }
 
     /// Everything decided since the last call.
@@ -366,6 +378,12 @@ impl Engine {
         let Some(p) = self.pads.get_mut(&pad) else { return };
         let changed = if down { p.down.insert(button) } else { p.down.remove(&button) };
         if !changed {
+            return;
+        }
+        if down && self.listening {
+            // Letting go of it does nothing either.
+            p.spent.insert(button);
+            (self.listening, self.heard) = (false, Some(button));
             return;
         }
         if down && p.down.contains(&Button::Back) && p.down.contains(&Button::Start) && matches!(button, Button::Back | Button::Start) {

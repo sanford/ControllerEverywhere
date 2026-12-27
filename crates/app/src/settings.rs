@@ -20,13 +20,28 @@ use crate::store::{self, Chosen, DEAD_ZONE, PRECISE, Range, SPEED};
 
 gpui_kit::actions!(settings, [Close, NextTab, LastTab, Leave]);
 
+/// What the window says to the app: to tell it of the next button pressed, and
+/// not to after all.
+pub const LISTEN: &str = "listen";
+const NEVER_MIND: &str = "never mind";
+/// The app's own word to the window. Anything else it says is a button's name.
+const FRONT: &str = "front";
+
+type Said = std::sync::Arc<dyn Fn(Option<&str>) + Send + Sync>;
+
 /// The app's side: opens the window, or brings the open one to the front.
-pub struct Opener(&'static str, Option<Child>);
+pub struct Opener(&'static str, Option<Child>, Said);
 
 impl Opener {
-    /// `window` is the argument that has this program be that window.
-    pub fn new(window: &'static str) -> Self {
-        Self(window, None)
+    /// `window` is the argument that has this program be that window. `said` is
+    /// given each line it says, and `None` when it has gone.
+    pub fn new(window: &'static str, said: impl Fn(Option<&str>) + Send + Sync + 'static) -> Self {
+        Self(window, None, std::sync::Arc::new(said))
+    }
+
+    /// Says something to the window, if it's open.
+    pub fn tell(&mut self, line: &str) -> bool {
+        self.1.as_mut().and_then(|c| c.stdin.as_mut()).is_some_and(|i| writeln!(i, "{line}").is_ok())
     }
 
     pub fn open(&mut self) {
@@ -34,19 +49,35 @@ impl Opener {
             && matches!(c.try_wait(), Ok(None))
         {
             ce_platform::let_front(c.id());
-            if c.stdin.as_mut().is_some_and(|i| writeln!(i, "front").is_ok()) {
+            if self.tell(FRONT) {
                 return;
             }
         }
-        let child = std::env::current_exe().and_then(|exe| Command::new(exe).arg(self.0).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn());
+        let child = std::env::current_exe().and_then(|exe| Command::new(exe).arg(self.0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn());
         match child {
-            Ok(c) => {
+            Ok(mut c) => {
                 ce_platform::let_front(c.id());
+                if let Some(out) = c.stdout.take() {
+                    let said = self.2.clone();
+                    std::thread::spawn(move || {
+                        std::io::BufReader::new(out).lines().map_while(Result::ok).for_each(|line| said(Some(&line)));
+                        said(None);
+                    });
+                }
                 self.1 = Some(c);
             }
             Err(e) => eprintln!("{} didn't open: {e}", self.0),
         }
     }
+}
+
+/// How long there is to press a button.
+const TO_PRESS: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The window's side. With no app to hear it, nothing comes of it.
+fn say(line: &str) {
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{line}").and_then(|_| out.flush());
 }
 
 /// The icon's coral, a little darker so that white reads well on it.
@@ -132,6 +163,8 @@ const TABS: [(Tab, &str); 4] = [(Tab::General, "General"), (Tab::Buttons, "Butto
 pub enum Changing {
     Dpad,
     One(Pad),
+    /// Whichever is pressed next on the controller.
+    Pressing,
 }
 
 pub struct SettingsWindow {
@@ -143,6 +176,8 @@ pub struct SettingsWindow {
     pub changing: Option<Changing>,
     /// Why a button stayed as it was.
     kept: Option<String>,
+    /// For a button to be pressed.
+    waiting: Option<Task<()>>,
     /// `None` where it can't be offered.
     pub at_login: Option<bool>,
     jumps: Jumps,
@@ -175,7 +210,7 @@ impl SettingsWindow {
         focus.focus(window, cx);
         let logo = |svg: &[u8]| std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
         let logos = [logo(include_bytes!("../../../assets/logo/light.svg")), logo(include_bytes!("../../../assets/logo/dark.svg"))];
-        Self { path, chosen, sliders, problem: None, tab: Tab::General, changing: None, kept: None, at_login: ce_platform::starts_at_login(), jumps: Jumps::default(), logos, focus, _heard: heard }
+        Self { path, chosen, sliders, problem: None, tab: Tab::General, changing: None, kept: None, waiting: None, at_login: ce_platform::starts_at_login(), jumps: Jumps::default(), logos, focus, _heard: heard }
     }
 
     fn choose(&mut self, row: usize, to: f32, cx: &mut Context<Self>) {
@@ -200,6 +235,10 @@ impl SettingsWindow {
     }
 
     fn change(&mut self, to: Option<Changing>, cx: &mut Context<Self>) {
+        let pressing = Some(Changing::Pressing);
+        if (self.changing == pressing) != (to == pressing) {
+            say(if to == pressing { LISTEN } else { NEVER_MIND });
+        }
         (self.changing, self.kept) = (to, None);
         self.jumps.forget();
         cx.notify();
@@ -256,11 +295,35 @@ impl SettingsWindow {
         self.save(cx);
     }
 
+    /// Waits for a button to be pressed on the controller, and goes to it.
+    fn press(&mut self, cx: &mut Context<Self>) {
+        self.change(Some(Changing::Pressing), cx);
+        self.waiting = Some(cx.spawn(async move |me, cx| {
+            cx.background_executor().timer(TO_PRESS).await;
+            let _ = me.update(cx, |me, cx| {
+                if me.changing == Some(Changing::Pressing) {
+                    me.change(None, cx);
+                    me.kept = Some("No button was pressed.".into());
+                }
+            });
+        }));
+    }
+
+    /// The app has said something: a button's name, once one is pressed.
+    pub fn heard(&mut self, line: &str, cx: &mut Context<Self>) {
+        let Some(button) = Pad::named(line).filter(|_| self.changing == Some(Changing::Pressing)) else { return };
+        if self.chosen.buttons().hands().reach(button) {
+            return self.change(Some(Changing::One(button)), cx);
+        }
+        self.change(None, cx);
+        self.kept = Some(format!("{} is on the other half, which does nothing while you use one hand.", name(button)));
+    }
+
     /// Back up a page, if this one is about a button.
     fn leave(&mut self, cx: &mut Context<Self>) {
         match self.changing {
             Some(Changing::One(button)) => self.change(self.above(button), cx),
-            Some(Changing::Dpad) => self.change(None, cx),
+            Some(Changing::Dpad | Changing::Pressing) => self.change(None, cx),
             None => {}
         }
     }
@@ -354,9 +417,23 @@ impl SettingsWindow {
                 right.push(div().pt_4().flex().justify_end().child(self.jumps.to(reset)).into_any_element());
                 page.child(heading("I hold the controller with"))
                     .child(which_hands(hands, Self::hold, &self.jumps, cx))
-                    .child(div().text_color(quiet).child("Choose a button to change what it does."))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(div().flex_1().map(|d| match &self.kept {
+                                Some(k) => d.child(k.clone()),
+                                None => d.text_color(quiet).child("Choose a button to change what it does."),
+                            }))
+                            .child(self.jumps.to(Button::new("press").outline().h(BIG).px_5().label("Choose by Pressing It").on_click(cx.listener(|me, _, _, cx| me.press(cx))))),
+                    )
                     .child(columns(left, right))
             }
+            Some(Changing::Pressing) => page
+                .child(heading("Press a button on the controller"))
+                .child(div().text_color(quiet).child("Whichever you press, you can then choose what it does."))
+                .child(div().pt_2().flex().child(self.jumps.to(Button::new("cancel").outline().h(BIG).px_5().label("Cancel").on_click(cx.listener(|me, _, _, cx| me.change(None, cx)))))),
             Some(Changing::Dpad) => page.child(back(None, cx)).child(badges(1.6, "D-pad")).child(div().w(px(340.0)).children(DPAD.map(|b| one(self, b, cx)))),
             Some(Changing::One(button)) => {
                 let now = chosen.get(button);
@@ -568,7 +645,8 @@ impl Render for SettingsWindow {
                     // As wide as the drawing is for its height.
                     .child(img(self.logos[cx.theme().is_dark() as usize].clone()).h(px(21.6)).w(px(216.0)).mt_3().mb_5())
                     .children(tabs)
-                    .child(self.hints(cx)),
+                    // None of it is so while any button is only being asked for.
+                    .children((self.changing != Some(Changing::Pressing)).then(|| self.hints(cx))),
             )
             .child(
                 div()
@@ -638,12 +716,12 @@ fn closing_keys() -> Vec<KeyBinding> {
 
 /// The second copy's whole life.
 pub fn run() {
-    show("ControllerEverywhere", SIZE, (760.0, 400.0), || {}, |window, cx| SettingsWindow::new(store::path(), window, cx));
+    show("ControllerEverywhere", SIZE, (760.0, 400.0), || {}, SettingsWindow::heard, |window, cx| SettingsWindow::new(store::path(), window, cx));
 }
 
 /// A window that is all this copy of the program does. `closed` is when a person
-/// closes it, and not when the app goes.
-pub fn show<V: Render>(title: &'static str, (w, h): (f32, f32), least: (f32, f32), closed: impl Fn() + 'static, make: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static) {
+/// closes it, and not when the app goes. `heard` is for what the app says.
+pub fn show<V: Render>(title: &'static str, (w, h): (f32, f32), least: (f32, f32), closed: impl Fn() + 'static, heard: fn(&mut V, &str, &mut Context<V>), make: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static) {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         look(None, cx);
@@ -657,21 +735,25 @@ pub fn show<V: Render>(title: &'static str, (w, h): (f32, f32), least: (f32, f32
             titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             ..Default::default()
         };
-        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        let view = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let made = view.clone();
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_window_should_close(cx, move |_, cx| {
                 closed();
                 cx.quit();
                 true
             });
-            cx.new(|cx| {
+            let view = cx.new(|cx| {
                 cx.observe_window_appearance(window, |_, window, cx| look(Some(window), cx)).detach();
                 make(window, cx)
-            })
+            });
+            *made.borrow_mut() = Some(view.downgrade());
+            view
         });
         let (tell, told) = async_channel::unbounded();
         std::thread::spawn(move || {
-            for _ in std::io::stdin().lock().lines().map_while(Result::ok) {
-                let _ = tell.send_blocking(());
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let _ = tell.send_blocking(line);
             }
             // The app has gone, and everything is already saved.
             std::process::exit(0);
@@ -685,7 +767,12 @@ pub fn show<V: Render>(title: &'static str, (w, h): (f32, f32), least: (f32, f32
                 }
             };
             cx.update(|cx| cx.activate(true));
-            while told.recv().await.is_ok() {
+            let view = view.borrow_mut().take();
+            while let Ok(line) = told.recv().await {
+                if line != FRONT {
+                    let _ = view.as_ref().map(|v| v.update(cx, |v, cx| heard(v, &line, cx)));
+                    continue;
+                }
                 let _ = window.update(cx, |_, window, cx| {
                     cx.activate(true);
                     window.activate_window();
@@ -801,6 +888,25 @@ mod tests {
             }
             assert!(view.read_with(cx, |v, _| v.changing.is_none()), "way {way}");
         }
+        // Pressing a button goes to it, and it's only listened for when asked.
+        let hear = |cx: &mut TestAppContext, line: &str| view.update(cx, |v, cx| v.heard(line, cx));
+        hear(cx, "east");
+        assert!(view.read_with(cx, |v, _| v.changing.is_none()));
+        for (line, to) in [("east", Changing::One(Pad::East)), ("up", Changing::One(Pad::Up)), ("lower-left-paddle", Changing::One(Pad::LowerLeftPaddle))] {
+            click(cx, "Choose by Pressing It");
+            hear(cx, "front page");
+            assert!(view.read_with(cx, |v, _| v.changing == Some(Changing::Pressing)));
+            hear(cx, line);
+            assert!(view.read_with(cx, |v, _| v.changing == Some(to)), "{line}");
+            view.update(cx, |v, cx| v.change(None, cx));
+        }
+        click(cx, "Choose by Pressing It");
+        click(cx, "Cancel");
+        assert!(view.read_with(cx, |v, _| v.changing.is_none() && v.kept.is_none()));
+        click(cx, "Choose by Pressing It");
+        cx.executor().advance_clock(TO_PRESS);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.changing.is_none() && v.kept.is_some()));
         click(cx, "Pointer tab");
         for row in &ROWS {
             let name = row.name.to_lowercase();

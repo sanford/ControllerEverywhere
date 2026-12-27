@@ -27,6 +27,7 @@ fn main() {
         ("target/settings-pointer", ThemeMode::Light, Pointer, None, "both"),
         ("target/settings-left", ThemeMode::Light, Buttons, None, "left"),
         ("target/settings-right", ThemeMode::Dark, Buttons, None, "right"),
+        ("target/settings-press", ThemeMode::Light, Buttons, Some(Changing::Pressing), "both"),
         ("target/settings-one", ThemeMode::Light, Buttons, one, "both"),
         ("target/settings-typing", ThemeMode::Light, Typing, None, "both"),
     ];

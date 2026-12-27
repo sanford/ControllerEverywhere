@@ -935,3 +935,38 @@ fn one_hand_pauses_by_holding_and_the_other_half_does_nothing() {
         assert!(!b.set(trigger, Action::Nothing), "a click out of reach isn't one");
     }
 }
+
+#[test]
+fn a_button_listened_for_does_nothing_else() {
+    let mut e = with_pad();
+    e.listen(true);
+    // The trigger too, and it's let go of quietly.
+    axis(&mut e, Axis::RightTrigger, 1.0, 0);
+    assert_eq!((e.heard(), e.heard()), (Some(Button::RightTrigger), None));
+    axis(&mut e, Axis::RightTrigger, 0.0, 5);
+    e.tick(ms(6));
+    assert_eq!(e.take(), []);
+    // Then everything is as it was.
+    press(&mut e, Button::South, true, 10);
+    press(&mut e, Button::South, false, 11);
+    assert_eq!(e.take().len(), 2);
+    assert_eq!(e.heard(), None);
+    // View is let go of quietly too, though that's when it acts.
+    e.listen(true);
+    press(&mut e, Button::Back, true, 20);
+    press(&mut e, Button::Back, false, 21);
+    assert_eq!((e.heard(), e.take()), (Some(Button::Back), vec![]));
+    // Not after all.
+    e.listen(true);
+    e.listen(false);
+    press(&mut e, Button::LeftShoulder, true, 30);
+    assert_eq!((e.heard(), e.take()), (None, vec![Out::Tap(Tap::Back)]));
+}
+
+#[test]
+fn every_button_has_a_name_of_its_own() {
+    for b in [Button::South, Button::Up, Button::Start, Button::LeftTrigger, Button::LowerRightPaddle] {
+        assert_eq!(Button::named(b.name()), Some(b));
+    }
+    assert_eq!(Button::named("front"), None);
+}
