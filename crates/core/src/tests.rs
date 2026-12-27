@@ -225,7 +225,7 @@ fn waking_from_sleep_doesnt_throw_the_pointer() {
 #[test]
 fn nothing_is_ever_left_held() {
     use Button::*;
-    let buttons = [South, East, West, North, Back, Start, Guide, LeftStick, RightStick, LeftShoulder, RightShoulder, Up, Down, Left, Right, Touchpad];
+    let buttons = [South, East, West, North, Back, Start, Guide, LeftStick, RightStick, LeftShoulder, RightShoulder, Up, Down, Left, Right, Touchpad, UpperLeftPaddle, UpperRightPaddle, LowerLeftPaddle, LowerRightPaddle];
     let axes = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY, Axis::LeftTrigger, Axis::RightTrigger];
     let run = |seed: u64| {
         let mut r = seed;
@@ -246,7 +246,7 @@ fn nothing_is_ever_left_held() {
                     let to = next(2) == 0;
                     e.pause(to, None);
                 }
-                7..60 => e.input(Input::Button { pad, button: buttons[next(16) as usize], down: next(2) == 0 }, ms(now)),
+                7..60 => e.input(Input::Button { pad, button: buttons[next(buttons.len() as u64) as usize], down: next(2) == 0 }, ms(now)),
                 60..85 => e.input(Input::Axis { pad, axis: axes[next(6) as usize], value: next(2001) as f32 / 1000.0 - 1.0 }, ms(now)),
                 _ => e.tick(ms(now)),
             }
@@ -610,6 +610,38 @@ fn a_drag_ends_as_the_keyboard_opens_and_menu_is_enter() {
     push(&mut e, Button::Start, 30);
     push(&mut e, Button::North, 40);
     assert_eq!(e.take(), [Out::Tap(Tap::Enter), Out::Type(' ')]);
+}
+
+#[test]
+fn back_buttons_click_and_open_the_keyboard_and_type() {
+    let mut e = with_pad();
+    push(&mut e, Button::UpperLeftPaddle, 0);
+    push(&mut e, Button::UpperRightPaddle, 10);
+    push(&mut e, Button::LowerRightPaddle, 20);
+    let click = |what| [Out::Hold { what, down: true }, Out::Hold { what, down: false }];
+    assert_eq!(e.take(), [click(L), click(Hold::RightClick), click(Hold::Enter)].concat());
+    push(&mut e, Button::LowerLeftPaddle, 30);
+    assert!(e.typing().is_some());
+    push(&mut e, Button::UpperLeftPaddle, 40);
+    push(&mut e, Button::UpperRightPaddle, 50);
+    push(&mut e, Button::LowerRightPaddle, 60);
+    assert!(matches!(e.take()[..], [Out::Type(_), Out::Type(' '), Out::Tap(Tap::Enter)]));
+    push(&mut e, Button::LowerLeftPaddle, 70);
+    assert!(e.typing().is_none());
+    assert_eq!(e.take(), []);
+}
+
+/// Opened by one and closed by the other, with a click held across both.
+#[test]
+fn a_back_button_held_as_the_keyboard_opens_is_let_go() {
+    let mut e = with_pad();
+    press(&mut e, Button::UpperLeftPaddle, true, 0);
+    push(&mut e, Button::LowerLeftPaddle, 10);
+    assert_eq!(e.take(), [Out::Hold { what: L, down: true }, Out::Hold { what: L, down: false }]);
+    push(&mut e, Button::LeftStick, 20);
+    press(&mut e, Button::UpperLeftPaddle, false, 30);
+    assert!(e.typing().is_none());
+    assert_eq!(e.take(), []);
 }
 
 #[test]

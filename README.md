@@ -93,6 +93,8 @@ These are the names on an Xbox controller. On a PlayStation or Switch controller
 | Menu (Start) | Start menu, or Spotlight on a Mac |
 | View + Menu | Pauses and resumes |
 | Y | Nothing yet, except while typing |
+| Upper back buttons | Left one clicks, right one right-clicks |
+| Lower back buttons | Left one opens the keyboard, right one is Enter |
 
 ### While you're typing
 
@@ -110,6 +112,8 @@ Click into a text box, then press the left stick.
 | Press the right stick | A capital, or a rarer symbol. Hold for caps lock |
 | Right stick | Scrolls, as always |
 | Menu | Enter |
+| Upper back buttons | Left one types the letter, right one is Space |
+| Lower back buttons | Left one closes the keyboard, right one is Enter |
 | Hold View, and push the right stick | Moves the keyboard |
 
 After you select a word, the space comes by itself with the next one. You can also click any of it with a mouse, and drag it out of the way.

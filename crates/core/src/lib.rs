@@ -157,15 +157,17 @@ enum Does {
     Tap(Tap),
     /// As it's let go, since it's also half of pausing.
     TapOnRelease(Tap),
+    /// Opens the keyboard, or closes it.
+    Keyboard,
     Nothing,
 }
 
 fn does(b: Button) -> Does {
     match b {
-        Button::South | Button::RightTrigger => Does::Hold(Hold::LeftClick),
-        Button::East => Does::Hold(Hold::RightClick),
+        Button::South | Button::RightTrigger | Button::UpperLeftPaddle => Does::Hold(Hold::LeftClick),
+        Button::East | Button::UpperRightPaddle => Does::Hold(Hold::RightClick),
         Button::RightStick => Does::Hold(Hold::MiddleClick),
-        Button::West => Does::Hold(Hold::Enter),
+        Button::West | Button::LowerRightPaddle => Does::Hold(Hold::Enter),
         Button::Up => Does::Hold(Hold::Up),
         Button::Down => Does::Hold(Hold::Down),
         Button::Left => Does::Hold(Hold::Left),
@@ -174,7 +176,8 @@ fn does(b: Button) -> Does {
         Button::RightShoulder => Does::Tap(Tap::Forward),
         Button::Back => Does::TapOnRelease(Tap::Escape),
         Button::Start => Does::TapOnRelease(Tap::Launcher),
-        // The left stick's press opens the keyboard. North is free. The left trigger slows the pointer.
+        Button::LeftStick | Button::LowerLeftPaddle => Does::Keyboard,
+        // North is free. The left trigger slows the pointer.
         _ => Does::Nothing,
     }
 }
@@ -403,8 +406,9 @@ impl Engine {
             };
             match button {
                 _ if way.is_some() => way.into_iter().for_each(|w| keys.dpad(w, down, now)),
-                Button::South if down => keys.press(&mut self.out),
-                Button::North if down => keys.space(&mut self.out),
+                // The back buttons do the most usual things, so a thumb can stay on the stick.
+                Button::South | Button::UpperLeftPaddle if down => keys.press(&mut self.out),
+                Button::North | Button::UpperRightPaddle if down => keys.space(&mut self.out),
                 Button::West if down => {
                     self.erase(pad, now);
                 }
@@ -417,12 +421,13 @@ impl Engine {
                 Button::RightShoulder if down => keys.along(true),
                 Button::RightTrigger if down => keys.jump(SYMBOLS),
                 Button::RightStick => keys.shift(down, now),
-                Button::LeftStick if down => self.stop_typing(),
+                Button::LeftStick | Button::LowerLeftPaddle if down => self.stop_typing(),
+                Button::LowerRightPaddle if down => keys.enter(&mut self.out),
                 Button::Start if !down => keys.enter(&mut self.out),
                 Button::Back => self.usual(pad, button, down, now),
                 _ => {}
             }
-        } else if button == Button::LeftStick && down {
+        } else if matches!(does(button), Does::Keyboard) && down {
             // Not another's, who is in the middle of a word.
             if self.typing.is_none() {
                 self.release_all();

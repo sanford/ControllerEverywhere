@@ -6,11 +6,13 @@
 # remember the Accessibility permission from one build to the next. With none,
 # it's signed ad hoc and macOS will ask again after each build.
 #
+# OUT is another folder to put it in, so a build to try doesn't replace a release.
+#
 # TIMESTAMP=1 adds Apple's timestamp, which a release needs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --release --locked -p controller-everywhere
-app="target/bundle/ControllerEverywhere.app"
+app="${OUT:-target/bundle}/ControllerEverywhere.app"
 version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

@@ -64,7 +64,7 @@ const ROWS: [Row; 4] = [
     Row { name: "Stick dead zone", hint: "Raise it if the pointer drifts, or your hands shake", range: DEAD_ZONE, get: |c| &mut c.dead_zone },
 ];
 
-const BUTTONS: [(&str, &str); 13] = [
+const BUTTONS: [(&str, &str); 15] = [
     ("Left stick", "Move the pointer"),
     ("Right stick", "Scroll"),
     ("A or right trigger", "Click, or hold to drag"),
@@ -78,6 +78,8 @@ const BUTTONS: [(&str, &str); 13] = [
     ("View", "Escape"),
     ("Menu", if cfg!(target_os = "macos") { "Spotlight" } else { "Start menu" }),
     ("View + Menu", "Pause and resume"),
+    ("Upper back buttons", "Click and right-click"),
+    ("Lower back buttons", "Keyboard and Enter"),
 ];
 
 pub struct SettingsWindow {
