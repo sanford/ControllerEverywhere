@@ -453,6 +453,21 @@ pub unsafe fn move_window(hwnd: *mut core::ffi::c_void, near: &crate::Near, (x, 
     }
 }
 
+/// Puts the pointer somewhere in a window of ours, `at` from the top left of what
+/// it draws.
+///
+/// # Safety
+/// `hwnd` is a live window of this thread's.
+pub unsafe fn point_in(hwnd: *mut core::ffi::c_void, at: (f32, f32), _height: f32, scale: f32) {
+    let mut p = POINT { x: (at.0 * scale) as i32, y: (at.1 * scale) as i32 };
+    // SAFETY: as above.
+    unsafe {
+        if ClientToScreen(hwnd, &mut p) != 0 {
+            SetCursorPos(p.x, p.y);
+        }
+    }
+}
+
 unsafe extern "system" fn unfocused(hwnd: *mut core::ffi::c_void, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     if message == WM_MOUSEACTIVATE {
         return MA_NOACTIVATE as LRESULT;

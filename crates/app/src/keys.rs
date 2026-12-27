@@ -14,6 +14,8 @@ use ce_core::{COLUMNS, Click, Hands, NUMBERS, ROWS, Typing, WORDS, key};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::badge::badge;
+
 /// The newest line for the other copy. A thread writes it, so that one being
 /// slow never holds up the pointer.
 #[derive(Default)]
@@ -274,10 +276,7 @@ const GAP: f32 = 20.0;
 
 const GLASS: u32 = 0x17191e;
 const CORAL: u32 = 0xFF6B4A;
-const GRAY: u32 = 0x3a3f49;
 const WHITE: u32 = 0xffffff;
-/// For the names of buttons, which matter less than what they do.
-const QUIET: (u32, u32) = (0x2b2f37, 0xa9afba);
 
 /// Its window, and where that is.
 #[derive(Clone, Copy)]
@@ -406,43 +405,9 @@ fn clicks(what: Click) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
     }
 }
 
-/// A button's name on an Xbox controller, in its color.
-fn button(s: f32, name: &'static str, (back, front): (u32, u32)) -> Div {
-    let d = px(24.0 * s);
-    let b = div().h(d).min_w(d).flex().flex_none().items_center().justify_center().bg(rgb(back)).text_color(rgb(front)).child(name);
-    match name.len() {
-        1 => b.rounded_full().text_size(px(14.0 * s)).font_weight(FontWeight::BOLD),
-        _ => b.h(px(20.0 * s)).px(px(8.0 * s)).rounded(px(5.0 * s)).text_size(px(12.0 * s)).font_weight(FontWeight::SEMIBOLD),
-    }
-}
-
-/// A bumper or trigger, shaped like one and quieter than what can be typed.
-fn shoulder(s: f32, name: &'static str, does: Click) -> impl IntoElement {
-    let (round, square) = (px(13.0 * s), px(4.0 * s));
-    let (left, right) = match name {
-        "LB" => (round, square),
-        "RB" => (square, round),
-        _ => (round, round),
-    };
-    div()
-        .w(px(36.0 * s))
-        .h(px(if name.ends_with('B') { 20.0 } else { 26.0 } * s))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded_tl(left)
-        .rounded_tr(right)
-        .rounded_bl(square)
-        .rounded_br(square)
-        .bg(rgb(QUIET.0))
-        .text_size(px(12.0 * s))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(QUIET.1))
-        .child(name)
-        .id(name)
-        .hover(|d| d.bg(rgb(GRAY)).text_color(rgb(WHITE)))
-        .on_mouse_down(MouseButton::Left, clicks(does))
+/// A button beside what it moves along or jumps to.
+fn beside(s: f32, name: &'static str, does: Click) -> impl IntoElement {
+    badge(s, name).id(name).hover(|d| d.opacity(0.8)).on_mouse_down(MouseButton::Left, clicks(does))
 }
 
 impl Render for Board {
@@ -489,7 +454,7 @@ impl Render for Board {
         let jumps: &[_] = if t.hands == Hands::Both { &["LT", "RT"] } else { &[] };
         for (i, name) in jumps.iter().copied().enumerate() {
             let y = TOP + DOWN * (NUMBERS + i) as f32;
-            root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(shoulder(s, name, Click::Jump(NUMBERS + i))));
+            root = root.child(div().absolute().left_0().top(px(y * s)).w(px(SIDE * s)).h(px(DOWN * s)).flex().items_center().justify_center().child(beside(s, name, Click::Jump(NUMBERS + i))));
         }
         // The word as it's typed, then what could come of it.
         let chip = |n: usize| {
@@ -536,10 +501,10 @@ impl Render for Board {
             Hands::Right => ("Y", "A"),
         };
         root = root.child(close).child(
-            div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(shoulder(s, before, Click::Along(false))).child(words).child(shoulder(s, after, Click::Along(true))),
+            div().absolute().top(px(14.0 * s)).left_0().w_full().px(px(14.0 * s)).h(px(52.0 * s)).flex().items_center().gap(px(12.0 * s)).child(beside(s, before, Click::Along(false))).child(words).child(beside(s, after, Click::Along(true))),
         );
-        let hint = |name, color, does: &'static str| {
-            div().id(does).h(px(36.0 * s)).px(px(10.0 * s)).rounded(px(12.0 * s)).hover(|d| d.bg(faint(0.14)).text_color(rgb(WHITE))).flex().items_center().gap(px(7.0 * s)).child(button(s, name, color)).child(div().font_weight(FontWeight::MEDIUM).child(does))
+        let hint = |name, does: &'static str| {
+            div().id(does).h(px(36.0 * s)).px(px(10.0 * s)).rounded(px(12.0 * s)).hover(|d| d.bg(faint(0.14)).text_color(rgb(WHITE))).flex().items_center().gap(px(7.0 * s)).child(badge(s, name)).child(div().font_weight(FontWeight::MEDIUM).child(does))
         };
         let press = |d: Stateful<Div>, click| d.on_mouse_down(MouseButton::Left, clicks(click));
         if t.moving {
@@ -553,27 +518,27 @@ impl Render for Board {
         if t.hands != Hands::Both {
             let left = t.hands == Hands::Left;
             let [trigger, bumper, shift, stick] = if left { ["LT", "LB", "View", "Press stick"] } else { ["RT", "RB", "Menu", "Press stick"] };
-            let (delete, enter) = if left { (("←", QUIET), ("→", QUIET)) } else { (("X", (0x2f7de1, WHITE)), ("B", (0xd93a3a, WHITE))) };
+            let (delete, enter) = if left { ("←", "→") } else { ("X", "B") };
             return root.child(hints.children([
-                press(hint(trigger, QUIET, types), Click::Press),
-                press(hint(delete.0, delete.1, "Delete"), Click::Delete(true)),
-                press(hint(bumper, QUIET, "Space"), Click::Space),
-                press(hint(enter.0, enter.1, "Enter"), Click::Enter),
-                press(hint(shift, QUIET, capitals).when(t.capitals, |d| d.text_color(rgb(CORAL))), Click::Capitals(true)),
-                hint(stick, QUIET, "Close").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Close))),
+                press(hint(trigger, types), Click::Press),
+                press(hint(delete, "Delete"), Click::Delete(true)),
+                press(hint(bumper, "Space"), Click::Space),
+                press(hint(enter, "Enter"), Click::Enter),
+                press(hint(shift, capitals).when(t.capitals, |d| d.text_color(rgb(CORAL))), Click::Capitals(true)),
+                hint(stick, "Close").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Close))),
             ]));
         }
         root.child(
             hints.children([
-                press(hint("A", (0x2f9e44, WHITE), types), Click::Press),
+                press(hint("A", types), Click::Press),
                 // These two can be held: the app sees the mouse button come up.
-                press(hint("X", (0x2f7de1, WHITE), "Delete"), Click::Delete(true)),
-                press(hint("Y", (0xf6b91a, GLASS), "Space"), Click::Space),
-                hint("B", (0xd93a3a, WHITE), if t.chosen.is_some() { "Back" } else { "Close" }).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Back))),
-                press(hint("Right stick", QUIET, capitals).when(t.capitals, |d| d.text_color(rgb(CORAL))), Click::Capitals(true)),
-                press(hint("Menu", QUIET, "Enter"), Click::Enter),
+                press(hint("X", "Delete"), Click::Delete(true)),
+                press(hint("Y", "Space"), Click::Space),
+                hint("B", if t.chosen.is_some() { "Back" } else { "Close" }).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, _| say(Said::Click(Click::Back))),
+                press(hint("Right stick", capitals).when(t.capitals, |d| d.text_color(rgb(CORAL))), Click::Capitals(true)),
+                press(hint("Menu", "Enter"), Click::Enter),
                 // A mouse can drag it too, but this is one click.
-                hint("View", QUIET, "Hold to move").on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                hint("View", "Hold to move").on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                     cx.stop_propagation();
                     let to = Spot(spot.0, if spot.1 == 0 { 2 } else { 0 });
                     me.go_to(to, cx);

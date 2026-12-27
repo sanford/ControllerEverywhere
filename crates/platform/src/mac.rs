@@ -370,6 +370,26 @@ pub unsafe fn move_window(view: *mut c_void, near: &crate::Near, (x, y, _, _): (
     }
 }
 
+/// Puts the pointer somewhere in a window of ours, `at` from the top left of what
+/// it draws, which is `height` tall.
+///
+/// # Safety
+/// `view` is its live NSView, on the main thread.
+pub unsafe fn point_in(view: *mut c_void, at: (f32, f32), height: f32, _scale: f32) {
+    // SAFETY: the messages match the methods' types.
+    let (on_screen, main) = unsafe {
+        let get: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+        let convert: extern "C" fn(*mut c_void, *mut c_void, Point) -> Point = std::mem::transmute(objc_msgSend as *const ());
+        let window = get(view, sel_registerName(c"window".as_ptr()));
+        if window.is_null() {
+            return;
+        }
+        // AppKit counts up from the bottom, of the window and of the main screen.
+        (convert(window, sel_registerName(c"convertPointToScreen:".as_ptr()), Point { x: at.0 as f64, y: (height - at.1) as f64 }), CGDisplayBounds(CGMainDisplayID()))
+    };
+    mouse(5, Point { x: on_screen.x, y: main.size.y - on_screen.y }, 0, 0);
+}
+
 /// The app whose window is on top, by the list of windows, which needs no
 /// permission and is always up to date.
 pub fn front() -> Option<crate::Front> {

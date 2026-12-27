@@ -5,9 +5,11 @@
 // The program is ControllerEverywhere, as people see it.
 #![allow(non_snake_case)]
 
+mod badge;
 mod driver;
 mod games;
 mod guard;
+mod jump;
 mod keys;
 mod one;
 mod settings;

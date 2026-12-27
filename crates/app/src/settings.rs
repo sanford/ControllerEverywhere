@@ -13,9 +13,11 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Theme};
 use gpui_kit::*;
 
+use crate::badge::badges;
+use crate::jump::Jumps;
 use crate::store::{self, Chosen, DEAD_ZONE, PRECISE, Range, SPEED};
 
-gpui_kit::actions!(settings, [Close]);
+gpui_kit::actions!(settings, [Close, NextTab, LastTab]);
 
 /// The app's side: opens the window, or brings the open one to the front.
 pub struct Opener(&'static str, Option<Child>);
@@ -45,6 +47,9 @@ impl Opener {
         }
     }
 }
+
+/// The icon's coral, a little darker so that white reads well on it.
+const DEEP: u32 = 0xE04E2C;
 
 /// Easy to hit with a stick.
 pub const BIG: Pixels = px(44.0);
@@ -139,6 +144,7 @@ pub struct SettingsWindow {
     kept: Option<String>,
     /// `None` where it can't be offered.
     pub at_login: Option<bool>,
+    jumps: Jumps,
     /// For light and dark.
     logos: [std::sync::Arc<Image>; 2],
     focus: FocusHandle,
@@ -168,7 +174,7 @@ impl SettingsWindow {
         focus.focus(window, cx);
         let logo = |svg: &[u8]| std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
         let logos = [logo(include_bytes!("../../../assets/logo/light.svg")), logo(include_bytes!("../../../assets/logo/dark.svg"))];
-        Self { path, chosen, sliders, problem: None, tab: Tab::General, changing: None, kept: None, at_login: ce_platform::starts_at_login(), logos, focus, _heard: heard }
+        Self { path, chosen, sliders, problem: None, tab: Tab::General, changing: None, kept: None, at_login: ce_platform::starts_at_login(), jumps: Jumps::default(), logos, focus, _heard: heard }
     }
 
     fn choose(&mut self, row: usize, to: f32, cx: &mut Context<Self>) {
@@ -194,7 +200,43 @@ impl SettingsWindow {
 
     fn change(&mut self, to: Option<Changing>, cx: &mut Context<Self>) {
         (self.changing, self.kept) = (to, None);
+        self.jumps.forget();
         cx.notify();
+    }
+
+    fn turn(&mut self, by: usize, cx: &mut Context<Self>) {
+        let at = TABS.iter().position(|t| t.0 == self.tab).unwrap_or(0);
+        self.tab = TABS[(at + by) % TABS.len()].0;
+        self.change(None, cx);
+    }
+
+    /// How to get around in here with a controller.
+    fn hints(&self, cx: &mut Context<Self>) -> Div {
+        let buttons = self.chosen.buttons();
+        let hands = buttons.hands();
+        let on = |action| BUTTONS.iter().chain(&DPAD).find(|b| hands.reach(b.0) && buttons.get(b.0) == action).map(|b| b.1);
+        let arrows = [Action::Up, Action::Down].into_iter().all(|a| on(a).is_some());
+        let move_by = if arrows { "D-pad" } else if hands == Hands::Right { "Right stick" } else { "Left stick" };
+        let hint = |names: Vec<&'static str>, does: &'static str| div().flex().items_center().gap_2().children(names.into_iter().map(|n| badges(1.1, n))).child(does);
+        div()
+            .mt_auto()
+            .px_2()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .text_color(cx.theme().muted_foreground)
+            .child(hint(vec![move_by], "Move"))
+            .children(on(Action::Click).map(|b| hint(vec![b], "Choose")))
+            .children(Some(self.turning()).filter(|t| !t.is_empty()).map(|t| hint(t, "Tabs")))
+    }
+
+    /// The buttons that go through the tabs: whichever go back and forward
+    /// elsewhere, since they send this window the same keys.
+    fn turning(&self) -> Vec<&'static str> {
+        let buttons = self.chosen.buttons();
+        let on = |action| BUTTONS.iter().chain(&DPAD).chain(&PADDLES).find(|b| buttons.hands().reach(b.0) && buttons.get(b.0) == action).map(|b| b.1);
+        [Action::Back, Action::Forward].into_iter().filter_map(on).collect()
     }
 
     fn assign(&mut self, button: Pad, action: Action, cx: &mut Context<Self>) {
@@ -228,14 +270,14 @@ impl SettingsWindow {
             .items_center()
             .gap_2()
             .text_base()
-            .child(div().w(px(138.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(label))
+            .child(badges(1.1, label).w(px(150.0)).flex_none())
             .child(div().flex_1().font_weight(FontWeight::NORMAL).text_color(quiet).child(does))
             .children(to.map(|_| div().text_color(quiet).text_xl().child("›")));
         let line = div().w_full().border_b_1().border_color(cx.theme().border);
         match to {
             Some(to) => {
                 let back = if matches!(to, Changing::One(b) if b.is_paddle()) { " back button" } else { "" };
-                line.child(Button::new(label).ghost().w_full().h(BIG).px_2().accessibility_label(format!("{label}{back}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx))))
+                line.child(self.jumps.to(Button::new(label).ghost().w_full().h(BIG).px_2().accessibility_label(format!("{label}{back}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx)))))
             }
             None => line.child(inside.h(BIG).px_2()),
         }
@@ -247,7 +289,7 @@ impl SettingsWindow {
         let chosen = self.chosen.buttons();
         let quiet = cx.theme().muted_foreground;
         let one = |me: &Self, (button, label): (Pad, &'static str), cx: &mut Context<Self>| me.line(label, says(chosen.get(button)), Some(Changing::One(button)), cx);
-        let back = |to: Option<Changing>, cx: &mut Context<Self>| Button::new("all-buttons").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx)));
+        let back = |to: Option<Changing>, cx: &mut Context<Self>| self.jumps.to(Button::new("all-buttons").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx))));
         let page = div().flex().flex_col().gap_4();
         match self.changing {
             None => {
@@ -286,22 +328,22 @@ impl SettingsWindow {
                     me.save(cx);
                 }));
                 page.child(heading("I hold the controller with"))
-                    .child(which_hands(hands, Self::hold, cx))
+                    .child(which_hands(hands, Self::hold, &self.jumps, cx))
                     .child(div().text_color(quiet).child("Choose a button to change what it does."))
                     .child(columns(left, right))
-                    .child(div().flex().justify_end().child(reset))
+                    .child(div().flex().justify_end().child(self.jumps.to(reset)))
             }
-            Some(Changing::Dpad) => page.child(heading("D-pad")).child(div().w(px(340.0)).children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
+            Some(Changing::Dpad) => page.child(badges(1.6, "D-pad")).child(div().w(px(340.0)).children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
             Some(Changing::One(button)) => {
                 let now = chosen.get(button);
                 let choices = Action::ALL.iter().enumerate().map(|(i, (action, _))| {
                     let (action, b) = (*action, Button::new(("does", i)).h(px(52.0)).w(px(164.0)).label(says(*action)));
                     let b = if action == now { b.primary().accessibility_label(format!("{}, chosen", says(action))) } else { b.outline() };
-                    b.on_click(cx.listener(move |me, _, _, cx| me.assign(button, action, cx)))
+                    self.jumps.to(b.on_click(cx.listener(move |me, _, _, cx| me.assign(button, action, cx))))
                 });
                 let choices: Vec<_> = choices.collect();
                 let on_the_back = if button.is_paddle() { " back button" } else { "" };
-                page.child(heading(format!("{}{on_the_back}", name(button))))
+                page.child(div().flex().items_center().gap_2().child(badges(1.6, name(button))).child(heading(on_the_back.trim())))
                     .child(div().text_color(quiet).child(if matches!(button, Pad::Back | Pad::Start) { "Choose what it does. View + Menu together always pauses." } else { "Choose what it does." }))
                     .child(div().flex().flex_wrap().gap_3().children(choices))
                     .children(self.kept.clone().map(|k| div().text_color(cx.theme().danger).child(k)))
@@ -348,7 +390,7 @@ impl SettingsWindow {
     fn row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (row, now) = (&ROWS[i], *(ROWS[i].get)(&mut self.chosen.clone()));
         let step = |id: &'static str, sign: &'static str, says: &str, by: f32, cx: &mut Context<Self>| {
-            Button::new((id, i))
+            let b = Button::new((id, i))
                 .outline()
                 .w(px(56.0))
                 .h(BIG)
@@ -358,7 +400,8 @@ impl SettingsWindow {
                 .on_click(cx.listener(move |me, _, window, cx| {
                     let now = *(ROWS[i].get)(&mut me.chosen);
                     me.set(i, now + by, window, cx);
-                }))
+                }));
+            self.jumps.to(b)
         };
         div()
             .flex()
@@ -383,8 +426,10 @@ impl Render for SettingsWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = cx.theme().muted_foreground;
         // The words too: a switch alone is small to hit with a stick.
+        self.jumps.start();
+        let jumps = self.jumps.clone();
         let switch = |id: &'static str, says: &'static str, on: bool, set: fn(&mut Self, bool, &mut Context<Self>), cx: &mut Context<Self>| {
-            div()
+            let line = div()
                 .id(id)
                 .flex()
                 .items_center()
@@ -398,7 +443,8 @@ impl Render for SettingsWindow {
                 .child(Switch::new((id, 1usize)).checked(on).accessibility_label(says).on_change(cx.listener(move |me, on: &bool, _, cx| {
                     cx.stop_propagation();
                     set(me, *on, cx);
-                })))
+                })));
+            jumps.to(line)
         };
         let suggest = switch("suggest", "Suggest words as you type", self.chosen.suggest, Self::suggest, cx);
         let games = switch("games", "Pause for games", self.chosen.games, Self::games, cx);
@@ -417,9 +463,9 @@ impl Render for SettingsWindow {
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Hide macOS's Live Activity"))
                         .child(div().text_color(quiet).child("In System Settings, press ⓘ beside ControllerEverywhere, then turn off Live Activity.")),
                 )
-                .child(Button::new("activity").outline().h(BIG).px_5().label("Open").accessibility_label("Open System Settings to hide the Live Activity").on_click(|_, _, cx| {
+                .child(jumps.to(Button::new("activity").outline().h(BIG).px_5().label("Open").accessibility_label("Open System Settings to hide the Live Activity").on_click(|_, _, cx| {
                     cx.background_spawn(async { ce_platform::open_privacy(ce_platform::Permission::Accessibility) }).detach();
-                }))
+                })))
         });
         let page = div().flex().flex_col().gap_5();
         let page = match self.tab {
@@ -432,7 +478,7 @@ impl Render for SettingsWindow {
                         me.set(i, *(r.get)(&mut first), window, cx);
                     }
                 }));
-                page.child(heading("Pointer and scrolling")).children(rows).child(div().flex().justify_end().child(reset))
+                page.child(heading("Pointer and scrolling")).children(rows).child(div().flex().justify_end().child(self.jumps.to(reset)))
             }
             Tab::Buttons => page.child(self.buttons(cx)),
             Tab::Typing => page.child(heading("Typing")).child(suggest).child(self.typing(cx)),
@@ -443,17 +489,39 @@ impl Render for SettingsWindow {
             .map(|(i, (tab, name))| {
                 let (tab, on) = (*tab, *tab == self.tab);
                 let b = Button::new(("tab", i)).ghost().w_full().h(px(52.0)).px_4().accessibility_label(format!("{name} tab{}", if on { ", open" } else { "" }));
-                let b = if on { b.bg(cx.theme().primary).text_color(rgb(0x17181C)) } else { b };
-                b.child(div().w_full().text_lg().font_weight(FontWeight::SEMIBOLD).child(*name)).on_click(cx.listener(move |me, _, _, cx| {
+                let b = if on { b.bg(rgb(DEEP)).text_color(white()) } else { b };
+                jumps.to(b.child(div().w_full().text_lg().font_weight(FontWeight::SEMIBOLD).child(*name)).on_click(cx.listener(move |me, _, _, cx| {
                     me.tab = tab;
                     me.change(None, cx);
-                }))
+                })))
             })
             .collect();
         div()
             .track_focus(&self.focus)
             .on_action(|_: &Close, _, cx| cx.quit())
+            .on_action(cx.listener(|me, _: &NextTab, _, cx| me.turn(1, cx)))
+            .on_action(cx.listener(|me, _: &LastTab, _, cx| me.turn(TABS.len() - 1, cx)))
+            .capture_key_down(cx.listener(|me, e: &KeyDownEvent, window, cx| {
+                // Before a slider, or there'd be no way off it.
+                if matches!(e.keystroke.key.as_str(), "up" | "down") && me.jumps.key(e, window) {
+                    me.focus.focus(window, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            // Left and right are a slider's own, once it's been chosen.
+            .on_key_down(cx.listener(|me, e: &KeyDownEvent, window, cx| {
+                if me.jumps.key(e, window) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|me, e: &MouseMoveEvent, _, cx| {
+                if me.jumps.moved(e.position) {
+                    cx.notify();
+                }
+            }))
             .size_full()
+            .relative()
             .flex()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -471,7 +539,8 @@ impl Render for SettingsWindow {
                     .border_color(cx.theme().border)
                     // As wide as the drawing is for its height.
                     .child(img(self.logos[cx.theme().is_dark() as usize].clone()).h(px(21.6)).w(px(216.0)).mt_3().mb_5())
-                    .children(tabs),
+                    .children(tabs)
+                    .child(self.hints(cx)),
             )
             .child(
                 div()
@@ -484,6 +553,7 @@ impl Render for SettingsWindow {
                     .child(page)
                     .children(self.problem.clone().map(|p| div().pt_4().text_color(cx.theme().danger).child(p))),
             )
+            .children(self.jumps.ring())
     }
 }
 
@@ -497,16 +567,16 @@ fn columns(left: Vec<AnyElement>, right: Vec<AnyElement>) -> Div {
 }
 
 /// Both, or one: here and in setup.
-pub fn which_hands<V: 'static>(now: Hands, set: fn(&mut V, Hands, &mut Context<V>), cx: &mut Context<V>) -> Div {
+pub fn which_hands<V: 'static>(now: Hands, set: fn(&mut V, Hands, &mut Context<V>), jumps: &Jumps, cx: &mut Context<V>) -> Div {
     div().flex().gap_2().children(Hands::ALL.map(|(hands, id)| {
         let says = match hands {
             Hands::Both => "Both hands",
             Hands::Left => "Left hand",
             Hands::Right => "Right hand",
         };
-        let b = Button::new(id).flex_1().h(BIG).label(says);
+        let b = Button::new(id).w_full().h(BIG).label(says);
         let b = if hands == now { b.primary().accessibility_label(format!("{says}, chosen")) } else { b.outline() };
-        b.on_click(cx.listener(move |me, _, _, cx| set(me, hands, cx)))
+        jumps.to(b.on_click(cx.listener(move |me, _, _, cx| set(me, hands, cx)))).flex_1()
     }))
 }
 
@@ -522,6 +592,12 @@ pub fn coral(cx: &mut App) {
         t.slider_bar = rgb(0xFF6B4A).into();
         t.slider_thumb = white();
     });
+}
+
+/// What the controller's back and forward send. See `Tap` in ce_platform.
+fn tab_keys() -> Vec<KeyBinding> {
+    let (last, next) = if cfg!(target_os = "macos") { ("cmd-[", "cmd-]") } else { ("back", "forward") };
+    vec![KeyBinding::new(last, LastTab, None), KeyBinding::new(next, NextTab, None)]
 }
 
 fn closing_keys() -> Vec<KeyBinding> {
@@ -541,6 +617,7 @@ pub fn show<V: Render>(title: &'static str, (w, h): (f32, f32), least: (f32, f32
         gpui_kit::init(cx);
         look(None, cx);
         cx.bind_keys(closing_keys());
+        cx.bind_keys(tab_keys());
         // Shorter on a TV with big scaling, and then it scrolls.
         let room = cx.primary_display().map_or(px(h), |d| d.bounds().size.height - px(100.0));
         let options = WindowOptions {
@@ -605,17 +682,20 @@ mod tests {
     /// GPUI panics on a key it doesn't know.
     #[test]
     fn the_closing_keys_are_real() {
-        assert!(!closing_keys().is_empty());
+        assert!(!closing_keys().is_empty() && !tab_keys().is_empty());
     }
 
     #[gpui_kit::test]
     fn every_setting_is_saved_as_its_changed(cx: &mut TestAppContext) {
         let path = file("window");
         cx.update(gpui_kit::init);
+        let mut made = None;
         let window = cx.open_window(size(px(SIZE.0), px(SIZE.1)), |window, cx| {
             let view = cx.new(|cx| SettingsWindow::new(path.clone(), window, cx));
+            made = Some(view.clone());
             Root::new(view, window, cx)
         });
+        let view = made.unwrap();
         let click = |cx: &mut TestAppContext, label: &str| {
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
@@ -627,6 +707,47 @@ mod tests {
             .unwrap();
             cx.run_until_parked();
         };
+        cx.update(|cx| cx.bind_keys(tab_keys()));
+        let press = |cx: &mut TestAppContext, key: &str| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.key_down(key, false, cx);
+                window.key_up(key, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        // From a controller, and round from one end to the other.
+        let (last, next) = if cfg!(target_os = "macos") { ("cmd-[", "cmd-]") } else { ("back", "forward") };
+        for (key, there) in [(next, "Pointer tab, open"), (next, "Buttons tab, open"), (last, "Pointer tab, open"), (last, "General tab, open"), (last, "Typing tab, open"), (next, "General tab, open")] {
+            press(cx, key);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.find_by_label(there);
+            })
+            .unwrap();
+        }
+        click(cx, "Pointer tab");
+        // The D-pad goes to a control and stays till the pointer leaves it.
+        let on = |cx: &mut TestAppContext, label: &str| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let (control, ring) = (window.find_by_label(label).bounds(), view.read(cx).jumps.on().expect("a ring"));
+                assert!(ring.contains(&control.center()), "{label}: {ring:?} {control:?}");
+            })
+            .unwrap()
+        };
+        for (key, there) in [("right", "Lower pointer speed"), ("right", "Raise pointer speed"), ("down", "Raise scroll speed"), ("left", "Lower scroll speed"), ("left", "Typing tab"), ("up", "Buttons tab")] {
+            press(cx, key);
+            on(cx, there);
+        }
+        // What had the keyboard's attention goes away when it's chosen.
+        click(cx, "Buttons tab");
+        click(cx, "Y: Nothing. Change");
+        press(cx, "down");
+        assert!(view.read_with(cx, |v, _| v.jumps.on().is_some()), "after a button");
+        click(cx, "Nothing, chosen");
+        press(cx, "down");
+        assert!(view.read_with(cx, |v, _| v.jumps.on().is_some()), "after what it does");
         click(cx, "Pointer tab");
         for row in &ROWS {
             let name = row.name.to_lowercase();

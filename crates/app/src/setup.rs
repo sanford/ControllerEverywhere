@@ -21,6 +21,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
 
+use crate::jump::Jumps;
 use crate::one;
 use crate::settings::{self, BIG, Close};
 
@@ -78,6 +79,7 @@ pub struct Setup {
     view: Option<*mut std::ffi::c_void>,
     problem: Option<String>,
     hands: Hands,
+    jumps: Jumps,
     icon: std::sync::Arc<Image>,
     /// For on coral.
     name: std::sync::Arc<Image>,
@@ -133,6 +135,7 @@ impl Setup {
             view: view(window),
             problem: None,
             hands: crate::store::Chosen::load(&crate::store::path()).buttons().hands(),
+            jumps: Jumps::default(),
             icon: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/icon/app.svg").to_vec())),
             name: std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/logo/name-white.svg").to_vec())),
             focus,
@@ -209,6 +212,7 @@ impl Setup {
 
     fn go(&mut self, to: usize, cx: &mut Context<Self>) {
         self.at = to.min(self.pages.len() - 1);
+        self.jumps.forget();
         if std::fs::read_to_string(self.folder.join(GOING)).is_ok_and(|g| g != LATER) {
             let _ = std::fs::write(self.folder.join(GOING), if self.at == 0 { FIRST } else { BEGUN });
         }
@@ -327,7 +331,7 @@ impl Setup {
                 body.child(heading("✓ You're ready")).child(lead(if self.hands == Hands::Right { "The right stick should now let you move the pointer." } else { "The left stick should now let you move the pointer." }))
                     .child(lead(icon))
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("I hold the controller with"))
-                    .child(crate::settings::which_hands(self.hands, Self::hold, cx))
+                    .child(settings::which_hands(self.hands, Self::hold, &self.jumps, cx))
                     .children(login)
             }
         }
@@ -386,7 +390,7 @@ impl Setup {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .children(buttons.map(|(button, does)| div().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(button)).child(div().text_color(theme.muted_foreground).child(does))))
+                    .children(buttons.map(|(button, does)| div().flex().flex_col().gap_1().child(crate::badge::badges(1.2, button)).child(div().text_color(theme.muted_foreground).child(does))))
                     .into_any_element()
             }
         }
@@ -504,6 +508,7 @@ impl Render for Setup {
         if let Some(i) = self.guide {
             return self.guide(i, cx);
         }
+        self.jumps.start();
         let (page, at) = (self.page(), self.at);
         let words = self.words(cx);
         let art = self.art(cx);
@@ -528,7 +533,19 @@ impl Render for Setup {
             .id("setup")
             .track_focus(&self.focus)
             .on_action(cx.listener(|me, _: &Close, _, cx| me.close(cx)))
+            .capture_key_down(cx.listener(|me, e: &KeyDownEvent, window, cx| {
+                if me.jumps.key(e, window) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|me, e: &MouseMoveEvent, _, cx| {
+                if me.jumps.moved(e.position) {
+                    cx.notify();
+                }
+            }))
             .size_full()
+            .relative()
             .flex()
             .bg(theme.background)
             .text_color(theme.foreground)
@@ -542,10 +559,11 @@ impl Render for Setup {
                     .flex_col()
                     .p(px(36.0))
                     .child(div().id("words").flex_1().min_h_0().overflow_y_scroll().child(words).children(self.problem.clone().map(|p| div().mt_4().text_color(theme.danger).child(p))))
-                    .child(div().flex().gap_3().pt_5().children(back).child(div().flex_1()).children(other).child(next.primary()))
+                    .child(div().flex().gap_3().pt_5().children(back.map(|b| self.jumps.to(b))).child(div().flex_1()).children(other.map(|b| self.jumps.to(b))).child(self.jumps.to(next.primary())))
                     .child(div().flex().gap_1p5().pt_6().children(dashes)),
             )
             .child(div().w(px(340.0)).flex_none().h_full().p(px(32.0)).flex().items_center().justify_center().bg(rgb(CORAL)).child(art))
+            .children(self.jumps.ring())
             .into_any_element()
     }
 }

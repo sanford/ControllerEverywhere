@@ -3,6 +3,10 @@
 
 #![allow(dead_code)]
 
+#[path = "../src/jump.rs"]
+mod jump;
+#[path = "../src/badge.rs"]
+mod badge;
 #[path = "../src/settings.rs"]
 mod settings;
 #[path = "../src/store.rs"]

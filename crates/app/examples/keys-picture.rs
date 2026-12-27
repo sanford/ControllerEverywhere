@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+#[path = "../src/badge.rs"]
+mod badge;
 #[path = "../src/keys.rs"]
 mod keys;
 
