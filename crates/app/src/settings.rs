@@ -120,12 +120,12 @@ fn says(action: Action) -> &'static str {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
     General,
-    Pointer,
     Buttons,
+    Pointer,
     Typing,
 }
 
-const TABS: [(Tab, &str); 4] = [(Tab::General, "General"), (Tab::Pointer, "Pointer"), (Tab::Buttons, "Buttons"), (Tab::Typing, "Typing")];
+const TABS: [(Tab, &str); 4] = [(Tab::General, "General"), (Tab::Buttons, "Buttons"), (Tab::Pointer, "Pointer"), (Tab::Typing, "Typing")];
 
 /// What's in place of the list of buttons.
 #[derive(Clone, Copy, PartialEq)]
@@ -749,7 +749,7 @@ mod tests {
         };
         // From a controller, and round from one end to the other.
         let (last, next) = if cfg!(target_os = "macos") { ("cmd-[", "cmd-]") } else { ("back", "forward") };
-        for (key, there) in [(next, "Pointer tab, open"), (next, "Buttons tab, open"), (last, "Pointer tab, open"), (last, "General tab, open"), (last, "Typing tab, open"), (next, "General tab, open")] {
+        for (key, there) in [(next, "Buttons tab, open"), (next, "Pointer tab, open"), (last, "Buttons tab, open"), (last, "General tab, open"), (last, "Typing tab, open"), (next, "General tab, open")] {
             press(cx, key);
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
@@ -767,7 +767,7 @@ mod tests {
             })
             .unwrap()
         };
-        for (key, there) in [("right", "Lower pointer speed"), ("right", "Raise pointer speed"), ("down", "Raise scroll speed"), ("left", "Lower scroll speed"), ("left", "Typing tab"), ("up", "Buttons tab")] {
+        for (key, there) in [("right", "Lower pointer speed"), ("right", "Raise pointer speed"), ("down", "Raise scroll speed"), ("left", "Lower scroll speed"), ("left", "Typing tab"), ("up", "Pointer tab, open")] {
             press(cx, key);
             on(cx, there);
         }
