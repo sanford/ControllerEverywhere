@@ -290,8 +290,8 @@ Known limit to document: software that can create a virtual controller could sti
 
 **Back buttons and changing buttons**, set by the user 2026-12-26. Next after 0.3.1, in this order:
 
-1. **Back buttons work on the desktop.** To start with: the upper two are left and right click, and the lower two open the keyboard and press Enter. Today they're read but do nothing.
-2. **Every button can be changed**, back buttons included. There's always a way to pause and to reach settings, whatever's been changed.
+1. **Back buttons work on the desktop** (built 2026-12-27, not yet tried by hand)**.** To start with: the upper two are left and right click, and the lower two open the keyboard and press Enter. While typing they're the letter, a space, close and Enter.
+2. **Every button can be changed**, back buttons included (built 2026-12-27: choose it in settings, then choose an action. Still to do: choosing it by pressing it on the controller). There's always a way to pause and to reach settings, whatever's been changed.
 
 - Fully usable with a controller, from the couch
 - Press a button on the controller to select it, then choose an action by name and category

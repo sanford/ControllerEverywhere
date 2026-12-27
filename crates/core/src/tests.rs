@@ -242,7 +242,11 @@ fn nothing_is_ever_left_held() {
             match next(100) {
                 0..3 => e.input(Input::Connected { pad, name: String::new() }, ms(now)),
                 3..5 => e.input(Input::Disconnected { pad }, ms(now)),
-                5..7 => {
+                5 => {
+                    let (b, a) = (buttons[next(buttons.len() as u64) as usize], Action::ALL[next(16) as usize].0);
+                    e.settings.buttons.set(b, a);
+                }
+                6 => {
                     let to = next(2) == 0;
                     e.pause(to, None);
                 }
@@ -733,4 +737,70 @@ fn view_and_the_right_stick_move_the_keyboard_a_step_at_a_time() {
     right(&mut e, 0.0, 0.0, 300);
     push(&mut e, Button::Back, 310);
     assert_eq!(e.take(), [Out::Tap(Tap::Escape)]);
+}
+
+fn chosen(changes: &[(Button, Action)]) -> Engine {
+    let mut e = with_pad();
+    for (b, a) in changes {
+        assert!(e.settings.buttons.set(*b, *a), "{b:?} {a:?}");
+    }
+    e
+}
+
+#[test]
+fn a_button_does_what_its_been_chosen_to() {
+    let mut e = chosen(&[(Button::North, Action::Keyboard), (Button::LeftTrigger, Action::RightClick), (Button::LeftShoulder, Action::Slow), (Button::Up, Action::Escape), (Button::LeftStick, Action::Nothing)]);
+    axis(&mut e, Axis::LeftTrigger, 1.0, 0);
+    axis(&mut e, Axis::LeftTrigger, 0.0, 1);
+    push(&mut e, Button::Up, 10);
+    e.tick(ms(100));
+    let r = Hold::RightClick;
+    assert_eq!(e.take(), [Out::Hold { what: r, down: true }, Out::Hold { what: r, down: false }, Out::Tap(Tap::Escape)]);
+    // A bumper slows as much as the trigger did all the way in.
+    stick(&mut e, 0.5, 0.0, 200);
+    e.take();
+    let quick = travel(&mut e, 200, 300);
+    press(&mut e, Button::LeftShoulder, true, 300);
+    let slow = travel(&mut e, 300, 400);
+    assert!((slow / quick - 0.25).abs() < 0.05, "{slow} of {quick}");
+    press(&mut e, Button::LeftShoulder, false, 400);
+    stick(&mut e, 0.0, 0.0, 400);
+    push(&mut e, Button::North, 410);
+    assert!(e.typing().is_some());
+    push(&mut e, Button::LeftStick, 420);
+    assert!(e.typing().is_some(), "it's been told to do nothing");
+    push(&mut e, Button::East, 430);
+    assert!(e.typing().is_none());
+}
+
+/// Whatever they do, they still pause, and nothing comes out on the way.
+#[test]
+fn view_and_menu_always_pause() {
+    for action in Action::ALL.map(|a| a.0) {
+        let mut e = chosen(&[(Button::Back, action), (Button::Start, action)]);
+        press(&mut e, Button::Back, true, 0);
+        press(&mut e, Button::Start, true, 10);
+        press(&mut e, Button::Start, false, 20);
+        press(&mut e, Button::Back, false, 30);
+        assert_eq!(e.take(), [Out::Paused { pad: Some(1), paused: true }], "{action:?}");
+        assert!(e.typing().is_none());
+    }
+    let mut e = chosen(&[(Button::Start, Action::Click)]);
+    push(&mut e, Button::Start, 0);
+    assert_eq!(e.take(), [Out::Hold { what: L, down: true }, Out::Hold { what: L, down: false }]);
+}
+
+#[test]
+fn something_always_clicks() {
+    let mut b = Buttons::default();
+    assert!(b.set(Button::RightTrigger, Action::Slow));
+    assert!(!b.set(Button::South, Action::Enter), "a paddle isn't enough, since not every controller has one");
+    assert_eq!(b.get(Button::South), Action::Click);
+    assert!(b.set(Button::LeftShoulder, Action::Click) && b.set(Button::South, Action::Enter));
+    assert_eq!(Buttons::from_saved(&b.saved()), b);
+    assert_eq!(b.saved().len(), 3, "only what's changed");
+    // A file made by hand, or by a newer version.
+    let odd = [("south", "nothing"), ("right-trigger", "nothing"), ("east", "dance"), ("elbow", "click")];
+    let odd = Buttons::from_saved(&odd.map(|(b, a)| (b.to_string(), a.to_string())).into());
+    assert_eq!((odd.get(Button::South), odd.get(Button::RightTrigger), odd.get(Button::East)), (Action::Click, Action::Nothing, Action::RightClick));
 }

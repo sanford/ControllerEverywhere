@@ -6,7 +6,8 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use gpui_kit::component::button::Button;
+use ce_core::{Action, Button as Pad, Buttons};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Theme};
@@ -48,7 +49,7 @@ impl Opener {
 /// Easy to hit with a stick.
 pub const BIG: Pixels = px(44.0);
 /// Everything fits without scrolling.
-pub const HEIGHT: f32 = if cfg!(target_os = "macos") { 1024.0 } else { 928.0 };
+pub const HEIGHT: f32 = 1024.0;
 
 struct Row {
     name: &'static str,
@@ -60,33 +61,69 @@ struct Row {
 const ROWS: [Row; 4] = [
     Row { name: "Pointer speed", hint: "How fast the left stick moves the pointer", range: SPEED, get: |c| &mut c.pointer },
     Row { name: "Scroll speed", hint: "How fast the right stick scrolls", range: SPEED, get: |c| &mut c.scroll },
-    Row { name: "Slow speed", hint: "The pointer's speed while you hold the left trigger", range: PRECISE, get: |c| &mut c.precise },
+    Row { name: "Slow speed", hint: "How fast the pointer goes when you slow it", range: PRECISE, get: |c| &mut c.precise },
     Row { name: "Stick dead zone", hint: "Raise it if the pointer drifts, or your hands shake", range: DEAD_ZONE, get: |c| &mut c.dead_zone },
 ];
 
-const BUTTONS: [(&str, &str); 15] = [
-    ("Left stick", "Move the pointer"),
-    ("Right stick", "Scroll"),
-    ("A or right trigger", "Click, or hold to drag"),
-    ("B", "Right-click"),
-    ("X", "Enter"),
-    ("Left trigger", "Slow the pointer"),
-    ("D-pad", "Arrow keys"),
-    ("LB and RB", "Back and forward"),
-    ("Press left stick", "Open the keyboard"),
-    ("Press right stick", "Middle-click"),
-    ("View", "Escape"),
-    ("Menu", if cfg!(target_os = "macos") { "Spotlight" } else { "Start menu" }),
-    ("View + Menu", "Pause and resume"),
-    ("Upper back buttons", "Click and right-click"),
-    ("Lower back buttons", "Keyboard and Enter"),
+/// In the order they're listed, by their names on an Xbox controller.
+const BUTTONS: [(Pad, &str); 12] = [
+    (Pad::South, "A"),
+    (Pad::East, "B"),
+    (Pad::West, "X"),
+    (Pad::North, "Y"),
+    (Pad::LeftShoulder, "LB"),
+    (Pad::RightShoulder, "RB"),
+    (Pad::LeftTrigger, "Left trigger"),
+    (Pad::RightTrigger, "Right trigger"),
+    (Pad::LeftStick, "Press left stick"),
+    (Pad::RightStick, "Press right stick"),
+    (Pad::Back, "View"),
+    (Pad::Start, "Menu"),
 ];
+const DPAD: [(Pad, &str); 4] = [(Pad::Up, "D-pad up"), (Pad::Down, "D-pad down"), (Pad::Left, "D-pad left"), (Pad::Right, "D-pad right")];
+const PADDLES: [(Pad, &str); 4] = [(Pad::UpperLeftPaddle, "Upper left back"), (Pad::UpperRightPaddle, "Upper right back"), (Pad::LowerLeftPaddle, "Lower left back"), (Pad::LowerRightPaddle, "Lower right back")];
+
+fn name(button: Pad) -> &'static str {
+    BUTTONS.iter().chain(&DPAD).chain(&PADDLES).find(|b| b.0 == button).map_or("", |b| b.1)
+}
+
+fn says(action: Action) -> &'static str {
+    match action {
+        Action::Click => "Click",
+        Action::RightClick => "Right-click",
+        Action::MiddleClick => "Middle-click",
+        Action::Enter => "Enter",
+        Action::Escape => "Escape",
+        Action::Delete => "Delete",
+        Action::Back => "Go back",
+        Action::Forward => "Go forward",
+        Action::Launcher if cfg!(target_os = "macos") => "Spotlight",
+        Action::Launcher => "Start menu",
+        Action::Keyboard => "Open the keyboard",
+        Action::Slow => "Slow the pointer",
+        Action::Up => "Arrow up",
+        Action::Down => "Arrow down",
+        Action::Left => "Arrow left",
+        Action::Right => "Arrow right",
+        Action::Nothing => "Nothing",
+    }
+}
+
+/// What's in place of the list of buttons.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Changing {
+    Dpad,
+    One(Pad),
+}
 
 pub struct SettingsWindow {
     path: PathBuf,
     chosen: Chosen,
     sliders: Vec<Entity<SliderState>>,
     problem: Option<String>,
+    pub changing: Option<Changing>,
+    /// Why a button stayed as it was.
+    kept: Option<String>,
     /// `None` where it can't be offered.
     pub at_login: Option<bool>,
     /// For light and dark.
@@ -118,7 +155,7 @@ impl SettingsWindow {
         focus.focus(window, cx);
         let logo = |svg: &[u8]| std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
         let logos = [logo(include_bytes!("../../../assets/logo/light.svg")), logo(include_bytes!("../../../assets/logo/dark.svg"))];
-        Self { path, chosen, sliders, problem: None, at_login: ce_platform::starts_at_login(), logos, focus, _heard: heard }
+        Self { path, chosen, sliders, problem: None, changing: None, kept: None, at_login: ce_platform::starts_at_login(), logos, focus, _heard: heard }
     }
 
     fn choose(&mut self, row: usize, to: f32, cx: &mut Context<Self>) {
@@ -140,6 +177,80 @@ impl SettingsWindow {
     fn games(&mut self, on: bool, cx: &mut Context<Self>) {
         self.chosen.games = on;
         self.save(cx);
+    }
+
+    fn change(&mut self, to: Option<Changing>, cx: &mut Context<Self>) {
+        (self.changing, self.kept) = (to, None);
+        cx.notify();
+    }
+
+    fn assign(&mut self, button: Pad, action: Action, cx: &mut Context<Self>) {
+        let mut buttons = Buttons::from_saved(&self.chosen.buttons);
+        if !buttons.set(button, action) {
+            self.kept = Some(format!("Nothing else clicks yet, so {} stays as it is. Choose another button to click first.", name(button)));
+            return cx.notify();
+        }
+        self.chosen.buttons = buttons.saved();
+        self.change(DPAD.iter().any(|d| d.0 == button).then_some(Changing::Dpad), cx);
+        self.save(cx);
+    }
+
+    /// One line of the list. Pressed, it goes `to` somewhere.
+    fn line(&self, label: &'static str, does: &'static str, to: Option<Changing>, cx: &mut Context<Self>) -> AnyElement {
+        let quiet = cx.theme().muted_foreground;
+        let inside = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_4()
+            .text_base()
+            .child(div().w(px(150.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(label))
+            .child(div().flex_1().font_weight(FontWeight::NORMAL).text_color(quiet).child(does))
+            .children(to.map(|_| div().text_color(quiet).text_xl().child("›")));
+        let line = div().w_full().border_b_1().border_color(cx.theme().border);
+        match to {
+            Some(to) => line.child(Button::new(label).ghost().w_full().h(px(40.0)).px_2().accessibility_label(format!("{label}: {does}. Change")).child(inside).on_click(cx.listener(move |me, _, _, cx| me.change(Some(to), cx)))),
+            None => line.child(inside.h(px(40.0)).px_2()),
+        }
+        .into_any_element()
+    }
+
+    /// The right half: every button, or the choices for one.
+    fn buttons(&self, cx: &mut Context<Self>) -> Div {
+        let chosen = Buttons::from_saved(&self.chosen.buttons);
+        let heading = |s: String| div().text_xl().font_weight(FontWeight::BOLD).child(s);
+        let one = |me: &Self, (button, label): (Pad, &'static str), cx: &mut Context<Self>| me.line(label, says(chosen.get(button)), Some(Changing::One(button)), cx);
+        let back = |to: Option<Changing>, cx: &mut Context<Self>| Button::new("back").outline().h(BIG).px_5().label(if to.is_some() { "D-pad" } else { "All Buttons" }).on_click(cx.listener(move |me, _, _, cx| me.change(to, cx)));
+        let side = div().flex().flex_col();
+        match self.changing {
+            None => {
+                let arrows = DPAD.iter().all(|d| !self.chosen.buttons.contains_key(&d.1["D-pad ".len()..]));
+                let mut lines = vec![self.line("Left stick", "Move the pointer", None, cx), self.line("Right stick", "Scroll", None, cx)];
+                lines.extend(BUTTONS.map(|b| one(self, b, cx)));
+                lines.push(self.line("D-pad", if arrows { "Arrow keys" } else { "Changed" }, Some(Changing::Dpad), cx));
+                lines.extend(PADDLES.map(|b| one(self, b, cx)));
+                lines.push(self.line("View + Menu", "Pause and resume", None, cx));
+                side.child(div().px_2().child(heading("What the buttons do".into()))).child(div().px_2().pb_2().text_color(cx.theme().muted_foreground).child("Choose one to change it.")).children(lines)
+            }
+            Some(Changing::Dpad) => side.gap_4().child(heading("D-pad".into())).child(div().children(DPAD.map(|b| one(self, b, cx)))).child(div().flex().child(back(None, cx))),
+            Some(Changing::One(button)) => {
+                let now = chosen.get(button);
+                let choices = Action::ALL.iter().map(|(action, id)| {
+                    let (action, b) = (*action, Button::new(*id).h(BIG).w(px(172.0)).label(says(*action)));
+                    let b = if action == now { b.primary().accessibility_label(format!("{}, chosen", says(action))) } else { b.outline() };
+                    b.on_click(cx.listener(move |me, _, _, cx| me.assign(button, action, cx)))
+                });
+                let choices: Vec<_> = choices.collect();
+                let to = DPAD.iter().any(|d| d.0 == button).then_some(Changing::Dpad);
+                let on_the_back = if button.is_paddle() { " button" } else { "" };
+                side.gap_4()
+                    .child(heading(format!("{}{on_the_back}", name(button))))
+                    .child(div().text_color(cx.theme().muted_foreground).child(if matches!(button, Pad::Back | Pad::Start) { "Choose what it does. View + Menu together always pauses." } else { "Choose what it does." }))
+                    .child(div().flex().flex_wrap().gap_4().children(choices))
+                    .children(self.kept.clone().map(|k| div().text_color(cx.theme().danger).child(k)))
+                    .child(div().flex().child(back(to, cx)))
+            }
+        }
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -200,11 +311,11 @@ impl Render for SettingsWindow {
             }
             me.suggest(first.suggest, cx);
             me.games(first.games, cx);
+            me.chosen.buttons = first.buttons;
+            me.change(None, cx);
+            me.save(cx);
         }));
-        let buttons = BUTTONS.iter().map(|(button, does)| {
-            div().flex().gap_4().py_2().border_b_1().border_color(cx.theme().border).child(div().w(px(160.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(*button)).child(div().text_color(quiet).child(*does))
-        });
-        let buttons: Vec<_> = buttons.collect();
+        let buttons = self.buttons(cx);
         // The words too: a switch alone is small to hit with a stick.
         let switch = |id: &'static str, says: &'static str, on: bool, set: fn(&mut Self, bool, &mut Context<Self>), cx: &mut Context<Self>| {
             div()
@@ -270,7 +381,7 @@ impl Render for SettingsWindow {
                     .child(
                         div().flex_1().min_w_0().flex().flex_col().gap_5().child(switches).child(heading("Speed and feel")).children(rows).child(div().flex().justify_end().child(reset)).children(self.problem.clone().map(|p| div().text_color(cx.theme().danger).child(p))),
                     )
-                    .child(div().w(px(360.0)).flex_none().flex().flex_col().child(div().pb_3().child(heading("What the buttons do"))).children(buttons)),
+                    .child(buttons.w(px(360.0)).flex_none()),
             )
     }
 }
@@ -405,6 +516,20 @@ mod tests {
         assert!(!Chosen::load(&path).suggest);
         click(cx, "Pause for games");
         assert!(!Chosen::load(&path).games);
+        click(cx, "Y: Nothing. Change");
+        click(cx, "Open the keyboard");
+        click(cx, "D-pad: Arrow keys. Change");
+        click(cx, "D-pad up: Arrow up. Change");
+        click(cx, "Escape");
+        click(cx, "All Buttons");
+        let on = |b| Chosen::load(&path).settings().buttons.get(b);
+        assert_eq!((on(Pad::North), on(Pad::Up)), (Action::Keyboard, Action::Escape));
+        // The last one that clicks stays.
+        click(cx, "Right trigger: Click. Change");
+        click(cx, "Nothing");
+        click(cx, "A: Click. Change");
+        click(cx, "Nothing");
+        assert_eq!((on(Pad::RightTrigger), on(Pad::South)), (Action::Nothing, Action::Click));
         click(cx, "Reset to Defaults");
         assert_eq!(Chosen::load(&path), Chosen::default());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

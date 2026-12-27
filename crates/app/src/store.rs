@@ -1,13 +1,14 @@
 //! What people have chosen, in a file. The settings window writes it, and the
 //! running app picks up each change.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 /// All in percent, as the settings window shows them.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Chosen {
     pub pointer: f32,
@@ -19,11 +20,13 @@ pub struct Chosen {
     pub suggest: bool,
     /// Pause by itself while a game is in front.
     pub games: bool,
+    /// Those that have been changed, and to what.
+    pub buttons: BTreeMap<String, String>,
 }
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true, games: true }
+        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true, games: true, buttons: BTreeMap::new() }
     }
 }
 
@@ -34,7 +37,7 @@ pub const PRECISE: Range = (5.0, 100.0, 5.0);
 pub const DEAD_ZONE: Range = (5.0, 50.0, 1.0);
 
 impl Chosen {
-    pub fn settings(self) -> ce_core::Settings {
+    pub fn settings(&self) -> ce_core::Settings {
         let d = ce_core::Settings::default();
         // Whatever the file says, the pointer stays usable.
         let within = |v: f32, r: Range| v.clamp(r.0, r.1) / 100.0;
@@ -44,6 +47,7 @@ impl Chosen {
             precise: within(self.precise, PRECISE),
             dead_zone: within(self.dead_zone, DEAD_ZONE),
             suggest: self.suggest,
+            buttons: ce_core::Buttons::from_saved(&self.buttons),
             ..d
         }
     }
@@ -58,10 +62,10 @@ impl Chosen {
     }
 
     /// All at once, so the app never reads half of it.
-    pub fn save(self, path: &Path) -> std::io::Result<()> {
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
         let part = path.with_extension("part");
-        std::fs::write(&part, serde_json::to_vec_pretty(&self)?)?;
+        std::fs::write(&part, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(part, path)
     }
 }
@@ -145,7 +149,7 @@ mod tests {
         let faster = Chosen { pointer: 150.0, ..Default::default() };
         faster.save(&path).unwrap();
         wait();
-        assert_eq!(watch.look(), Some(faster));
+        assert_eq!(watch.look(), Some(faster.clone()));
         wait();
         assert_eq!(watch.look(), None);
         std::fs::write(&path, r#"{"pointer": 0, "dead_zone": 900, "new": 1}"#).unwrap();

@@ -20,7 +20,7 @@ Pick up a controller and the left stick moves the pointer, A clicks, and the rig
   <img src="docs/images/keys-letters.png" width="760" alt="The on-screen keyboard: the alphabet in two rows with H lit, numbers and symbols below, and above them the letters typed so far, th, with the suggestions the, that, this and that's">
 </p>
 
-> **Early days.** Pointing, clicking, scrolling, typing and pausing for games work. Changing the buttons doesn't yet.
+> **Early days.** Pointing, clicking, scrolling, typing, pausing for games and changing the buttons work.
 
 ## Install
 
@@ -61,7 +61,7 @@ If a mouse is a challenge to control, a controller may suit you better. It may h
 Before you count on it:
 
 - **Typing is new,** and slower than a keyboard. Dictation works well alongside it.
-- **Buttons can't be changed yet,** so you need to reach both sticks and most of the buttons. One-handed use isn't there yet.
+- **There are no layouts for one hand yet.** You can choose what every button does, but the pointer stays on the left stick and scrolling on the right.
 - **It hasn't been tried with adaptive controllers,** such as the Xbox Adaptive Controller.
 
 If something stops you from using it, please [open an issue](https://github.com/sanford/ControllerEverywhere/issues). It helps us decide what to build next.
@@ -74,6 +74,8 @@ If something stops you from using it, please [open an issue](https://github.com/
     <img src="docs/images/controls-light.svg" width="860" alt="An Xbox-style controller with a line from each part to what it does. The table below says the same.">
   </picture>
 </p>
+
+To change what a button does, choose it in settings. Three things stay: something always clicks, View + Menu always pauses, and while you're typing only the back buttons follow your choices.
 
 These are the names on an Xbox controller. On a PlayStation or Switch controller, press the button in the same spot.
 
@@ -92,9 +94,11 @@ These are the names on an Xbox controller. On a PlayStation or Switch controller
 | View (Back) | Escape |
 | Menu (Start) | Start menu, or Spotlight on a Mac |
 | View + Menu | Pauses and resumes |
-| Y | Nothing yet, except while typing |
+| Y | Nothing, until you choose something |
 | Upper back buttons | Left one clicks, right one right-clicks |
 | Lower back buttons | Left one opens the keyboard, right one is Enter |
+
+On Windows, an Xbox Elite 2 connected by USB doesn't report its back buttons to the app yet.
 
 ### While you're typing
 
@@ -133,7 +137,7 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 
 ## What's next
 
-1. Changing what each button does, with layouts for one hand
+1. Layouts for one hand
 2. Saying so when Steam is using the controller too
 3. Admin prompts on Windows
 4. Linux

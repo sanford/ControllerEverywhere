@@ -4,6 +4,7 @@
 //! operating system or reads a clock, so a recording replays the same way
 //! every time, everywhere.
 
+mod buttons;
 mod dpad;
 mod keys;
 mod trigger;
@@ -12,6 +13,8 @@ mod words;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use buttons::Does;
+pub use buttons::{Action, Buttons};
 use dpad::Dpad;
 use keys::{Keys, Way};
 pub use keys::{COLUMNS, Click, NUMBERS, ROWS, SYMBOLS, Typing, WORDS, key};
@@ -133,6 +136,7 @@ pub struct Settings {
     pub repeat_every: Duration,
     /// Words, while typing.
     pub suggest: bool,
+    pub buttons: Buttons,
 }
 
 impl Default for Settings {
@@ -146,39 +150,8 @@ impl Default for Settings {
             repeat_after: Duration::from_millis(400),
             repeat_every: Duration::from_millis(45),
             suggest: true,
+            buttons: Buttons::default(),
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Does {
-    Hold(Hold),
-    /// As it goes down.
-    Tap(Tap),
-    /// As it's let go, since it's also half of pausing.
-    TapOnRelease(Tap),
-    /// Opens the keyboard, or closes it.
-    Keyboard,
-    Nothing,
-}
-
-fn does(b: Button) -> Does {
-    match b {
-        Button::South | Button::RightTrigger | Button::UpperLeftPaddle => Does::Hold(Hold::LeftClick),
-        Button::East | Button::UpperRightPaddle => Does::Hold(Hold::RightClick),
-        Button::RightStick => Does::Hold(Hold::MiddleClick),
-        Button::West | Button::LowerRightPaddle => Does::Hold(Hold::Enter),
-        Button::Up => Does::Hold(Hold::Up),
-        Button::Down => Does::Hold(Hold::Down),
-        Button::Left => Does::Hold(Hold::Left),
-        Button::Right => Does::Hold(Hold::Right),
-        Button::LeftShoulder => Does::Tap(Tap::Back),
-        Button::RightShoulder => Does::Tap(Tap::Forward),
-        Button::Back => Does::TapOnRelease(Tap::Escape),
-        Button::Start => Does::TapOnRelease(Tap::Launcher),
-        Button::LeftStick | Button::LowerLeftPaddle => Does::Keyboard,
-        // North is free. The left trigger slows the pointer.
-        _ => Does::Nothing,
     }
 }
 
@@ -187,8 +160,8 @@ struct Pad {
     name: String,
     left: (f32, f32),
     right: (f32, f32),
-    slow: Trigger,
-    click: Trigger,
+    left_trigger: Trigger,
+    right_trigger: Trigger,
     dpad: Dpad,
     down: BTreeSet<Button>,
     /// Back and Start, once they've paused or resumed: letting go does nothing.
@@ -342,15 +315,12 @@ impl Engine {
                     Axis::RightX => p.right.0 = value,
                     Axis::RightY => p.right.1 = value,
                     Axis::LeftTrigger => {
-                        let turned = p.slow.input(value);
-                        if let (Some(true), Some((by, keys))) = (turned, &mut self.typing)
-                            && *by == pad
-                        {
-                            keys.jump(NUMBERS);
+                        if let Some(down) = p.left_trigger.input(value) {
+                            self.button(pad, Button::LeftTrigger, down, now);
                         }
                     }
                     Axis::RightTrigger => {
-                        if let Some(down) = p.click.input(value) {
+                        if let Some(down) = p.right_trigger.input(value) {
                             self.button(pad, Button::RightTrigger, down, now);
                         }
                     }
@@ -404,14 +374,12 @@ impl Engine {
                 Button::Down => Some(Way::Down),
                 _ => None,
             };
+            let action = self.settings.buttons.get(button);
             match button {
                 _ if way.is_some() => way.into_iter().for_each(|w| keys.dpad(w, down, now)),
-                // The back buttons do the most usual things, so a thumb can stay on the stick.
-                Button::South | Button::UpperLeftPaddle if down => keys.press(&mut self.out),
-                Button::North | Button::UpperRightPaddle if down => keys.space(&mut self.out),
-                Button::West if down => {
-                    self.erase(pad, now);
-                }
+                Button::South if down => keys.press(&mut self.out),
+                Button::North if down => keys.space(&mut self.out),
+                Button::West if down => self.erase(pad, button, now),
                 Button::East if down => {
                     if !keys.back() {
                         self.stop_typing();
@@ -419,33 +387,49 @@ impl Engine {
                 }
                 Button::LeftShoulder if down => keys.along(false),
                 Button::RightShoulder if down => keys.along(true),
+                Button::LeftTrigger if down => keys.jump(NUMBERS),
                 Button::RightTrigger if down => keys.jump(SYMBOLS),
                 Button::RightStick => keys.shift(down, now),
-                Button::LeftStick | Button::LowerLeftPaddle if down => self.stop_typing(),
-                Button::LowerRightPaddle if down => keys.enter(&mut self.out),
+                Button::LeftStick if down && action == Action::Keyboard => self.stop_typing(),
                 Button::Start if !down => keys.enter(&mut self.out),
-                Button::Back => self.usual(pad, button, down, now),
+                Button::Back if !down => self.out.push(Out::Tap(Tap::Escape)),
+                // What they were chosen for, as near as typing has. So a thumb
+                // can stay on the stick.
+                _ if button.is_paddle() => match action {
+                    Action::Click if down => keys.press(&mut self.out),
+                    Action::RightClick if down => keys.space(&mut self.out),
+                    Action::Enter if down => keys.enter(&mut self.out),
+                    Action::Delete if down => self.erase(pad, button, now),
+                    Action::Keyboard if down => self.stop_typing(),
+                    Action::Up => keys.dpad(Way::Up, down, now),
+                    Action::Down => keys.dpad(Way::Down, down, now),
+                    Action::Left => keys.dpad(Way::Left, down, now),
+                    Action::Right => keys.dpad(Way::Right, down, now),
+                    _ => {}
+                },
                 _ => {}
-            }
-        } else if matches!(does(button), Does::Keyboard) && down {
-            // Not another's, who is in the middle of a word.
-            if self.typing.is_none() {
-                self.release_all();
-                self.typing = Some((pad, Keys::default()));
-                // Pressing a stick pushes it a little too.
-                if let Some(p) = self.pads.get_mut(&pad) {
-                    p.resting = true;
-                }
             }
         } else {
             self.usual(pad, button, down, now);
         }
     }
 
-    fn erase(&mut self, pad: PadId, now: Duration) {
+    fn start_typing(&mut self, pad: PadId) {
+        // Not another's, who is in the middle of a word.
+        if self.typing.is_none() {
+            self.release_all();
+            self.typing = Some((pad, Keys::default()));
+            // Pressing a stick pushes it a little too.
+            if let Some(p) = self.pads.get_mut(&pad) {
+                p.resting = true;
+            }
+        }
+    }
+
+    fn erase(&mut self, pad: PadId, button: Button, now: Duration) {
         if let Some((_, keys)) = &mut self.typing {
             keys.deleted();
-            self.hold(Hold::Backspace, pad, Button::West, now);
+            self.hold(Hold::Backspace, pad, button, now);
         }
     }
 
@@ -468,7 +452,7 @@ impl Engine {
             Click::Press => keys.press(&mut self.out),
             Click::Space => keys.space(&mut self.out),
             Click::Enter => keys.enter(&mut self.out),
-            Click::Delete(_) => self.erase(MOUSE, now),
+            Click::Delete(_) => self.erase(MOUSE, Button::West, now),
             Click::Capitals(down) => {
                 self.capitals_clicked = down;
                 keys.shift(down, now);
@@ -510,11 +494,21 @@ impl Engine {
 
     /// What a button does when it isn't typing.
     fn usual(&mut self, pad: PadId, button: Button, down: bool, now: Duration) {
-        match does(button) {
-            Does::Hold(what) if down => self.hold(what, pad, button, now),
-            Does::Tap(t) if down => self.out.push(Out::Tap(t)),
-            Does::TapOnRelease(t) if !down => self.out.push(Out::Tap(t)),
-            _ => {}
+        // Each is half of pausing, so they wait to be let go.
+        let waits = matches!(button, Button::Back | Button::Start);
+        if down == waits {
+            return;
+        }
+        match self.settings.buttons.get(button).does() {
+            Does::Hold(what) => {
+                self.hold(what, pad, button, now);
+                if waits {
+                    self.let_go(pad, button);
+                }
+            }
+            Does::Tap(t) => self.out.push(Out::Tap(t)),
+            Does::Keyboard => self.start_typing(pad),
+            Does::Quiet => {}
         }
     }
 
@@ -584,9 +578,14 @@ impl Engine {
             p.settling &= p.down.contains(&Button::Back) || p.right.0.hypot(p.right.1) > s.dead_zone;
         }
         let typing = self.typing.as_ref().map(|t| t.0);
+        let slowed = |p: &Pad| {
+            let by = p.down.iter().filter(|b| s.buttons.get(**b) == Action::Slow).map(|b| if matches!(b, Button::LeftTrigger | Button::RightTrigger) { 0.0 } else { 1.0 });
+            let pulled = [(Button::LeftTrigger, &p.left_trigger), (Button::RightTrigger, &p.right_trigger)].into_iter().filter(|(b, _)| s.buttons.get(*b) == Action::Slow).map(|(_, t)| t.amount());
+            by.chain(pulled).fold(0.0, f32::max)
+        };
         // With several controllers, the stick pushed furthest is the one meant.
         let most = |of: &dyn Fn(PadId, &Pad) -> (f32, f32)| {
-            self.pads.iter().map(|(id, p)| (tilt(of(*id, p), s.dead_zone), p.slow.amount())).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
+            self.pads.iter().map(|(id, p)| (tilt(of(*id, p), s.dead_zone), slowed(p))).fold(((0.0, 0.0, 0.0), 0.0), |a, b| if b.0.2 > a.0.2 { b } else { a })
         };
         let ((x, y, t), slow) = most(&|id, p| if p.resting || typing == Some(id) { (0.0, 0.0) } else { p.left });
         let ((sx, sy, st), _) = most(&|_, p| if p.resting || p.settling { (0.0, 0.0) } else { p.right });
