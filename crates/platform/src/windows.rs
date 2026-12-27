@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ce_core::{Hold, Tap};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, LRESULT, POINT, STILL_ACTIVE, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW};
+use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess};
@@ -700,5 +700,73 @@ impl Quiet {
     }
     pub fn set(&self, on: bool) {
         QUIET.store(on, Relaxed);
+    }
+}
+
+/// Notices Steam moving the pointer or clicking, while it's asked to. Windows
+/// says what a program sent, and what we sent has our mark. Keys aren't looked at.
+#[derive(Default)]
+pub struct Others(Option<u32>, bool);
+
+static OTHERS: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        // SAFETY: Windows passes this struct for HC_ACTION.
+        let m = unsafe { &*(l as *const MSLLHOOKSTRUCT) };
+        if m.flags & LLMHF_INJECTED != 0 && m.dwExtraInfo != OURS {
+            OTHERS.store(true, Relaxed);
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) }
+}
+
+/// Asks its thread to start looking, or to stop.
+const LOOKING: u32 = WM_APP + 1;
+
+impl Others {
+    /// Looks only while `on`, on a thread of its own, so nobody's mouse waits.
+    pub fn set(&mut self, on: bool) {
+        if on == self.1 {
+            return;
+        }
+        let thread = *self.0.get_or_insert_with(|| {
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || unsafe {
+                let mut m: MSG = std::mem::zeroed();
+                // Asking for a message is what makes somewhere to send them.
+                PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+                let _ = tell.send(windows_sys::Win32::System::Threading::GetCurrentThreadId());
+                let mut hook: HHOOK = std::ptr::null_mut();
+                while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0) > 0 {
+                    if m.message != LOOKING {
+                        continue;
+                    }
+                    if m.wParam == 1 && hook.is_null() {
+                        hook = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), GetModuleHandleW(std::ptr::null()), 0);
+                    } else if m.wParam == 0 && !hook.is_null() {
+                        UnhookWindowsHookEx(hook);
+                        hook = std::ptr::null_mut();
+                    }
+                }
+            });
+            told.recv().unwrap_or(0)
+        });
+        // SAFETY: a message with a number in it, to our own thread.
+        self.1 = if unsafe { PostThreadMessageW(thread, LOOKING, on as usize, 0) } != 0 { on } else { self.1 };
+    }
+
+    /// Whether anything has moved since the last call.
+    pub fn moved(&self) -> bool {
+        OTHERS.swap(false, Relaxed)
+    }
+
+    /// Whether Steam is running, as it tells its own programs.
+    pub fn steam() -> bool {
+        let (key, name) = (wide(r"Software\Valve\Steam\ActiveProcess"), wide("pid"));
+        let (mut process, mut size) = (0u32, 4u32);
+        // SAFETY: names that end in zero, and a number of the size given.
+        let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut process).cast(), &mut size) };
+        found == 0 && process != 0 && running(process)
     }
 }

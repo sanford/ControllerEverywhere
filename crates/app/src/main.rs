@@ -14,6 +14,7 @@ mod keys;
 mod one;
 mod settings;
 mod setup;
+mod steam;
 mod store;
 mod tray;
 mod update;
@@ -60,6 +61,9 @@ fn main() {
     if std::env::args().any(|a| a == "--setup") {
         return setup::run();
     }
+    if std::env::args().any(|a| a == "--steam") {
+        return steam::run();
+    }
     let dry = std::env::args().any(|a| a == "--dry-run");
     let Some(_only) = one::take(&store::folder()) else { return };
     let app = gpui_platform::application();
@@ -98,6 +102,7 @@ fn main() {
         });
         let menu = ask.clone();
         let setup = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--setup", |_| {})));
+        let steam = std::sync::Arc::new(std::sync::Mutex::new(settings::Opener::new("--steam", |_| {})));
         // Nobody looks for a new icon by the clock, so show them around.
         let mut shown = false;
         let windows = !dry && update::trying_out().is_none();
@@ -110,7 +115,7 @@ fn main() {
                 shown = true;
             }
         }
-        let allow = setup.clone();
+        let (allow, tells) = (setup.clone(), steam.clone());
         let (quit, opens) = (ask.clone(), opener.clone());
         one::listen(store::folder(), move |asked| match asked {
             one::Asked::Quit => {
@@ -122,7 +127,7 @@ fn main() {
         });
         if !dry {
             update::well_soon(store::folder());
-            let (quit, open) = (ask.clone(), [opener.clone(), setup.clone()]);
+            let (quit, open) = (ask.clone(), [opener.clone(), setup.clone(), steam.clone()]);
             let free = move || used.long_ago() && open.iter().all(|w| !w.lock().unwrap_or_else(|e| e.into_inner()).is_open());
             update::watch(store::folder(), free, move || {
                 if quit.send(Ask::Quit).is_err() {
@@ -133,6 +138,9 @@ fn main() {
         let tray = Tray::new(move |c| {
             if matches!(c, Chosen::Setup) {
                 return allow.lock().unwrap_or_else(|e| e.into_inner()).open();
+            }
+            if matches!(c, Chosen::Steam) {
+                return tells.lock().unwrap_or_else(|e| e.into_inner()).open();
             }
             if matches!(c, Chosen::Settings) {
                 return opener.lock().unwrap_or_else(|e| e.into_inner()).open();
@@ -153,7 +161,7 @@ fn main() {
         };
         cx.spawn(async move |cx| {
             let _ask = ask;
-            let mut problem = false;
+            let (mut problem, mut told_of_steam) = (false, false);
             while let Ok(said) = told.recv().await {
                 match said {
                     Some(s) => {
@@ -164,6 +172,11 @@ fn main() {
                             setup.lock().unwrap_or_else(|e| e.into_inner()).open();
                         }
                         shown = s.needs();
+                        // Once each time the app runs, and the menu says it too.
+                        if s.steam && !told_of_steam && windows && store::Chosen::load(&store::path()).steam {
+                            told_of_steam = true;
+                            steam.lock().unwrap_or_else(|e| e.into_inner()).open();
+                        }
                         tray.show(&s);
                     }
                     // Kept up, so the reason can be read.

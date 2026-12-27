@@ -23,6 +23,8 @@ pub struct Chosen {
     pub games: bool,
     /// Newer versions put themselves in place.
     pub updates: bool,
+    /// Say so when Steam is using the controller too.
+    pub steam: bool,
     /// Which hold the controller: both, left or right.
     pub hands: String,
     /// The buttons that have been changed, and to what. Each way of holding it
@@ -34,7 +36,7 @@ pub struct Chosen {
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true, games: true, updates: true, hands: "both".into(), buttons: BTreeMap::new(), left_buttons: BTreeMap::new(), right_buttons: BTreeMap::new() }
+        Self { pointer: 100.0, scroll: 100.0, precise: 25.0, dead_zone: 15.0, suggest: true, games: true, updates: true, steam: true, hands: "both".into(), buttons: BTreeMap::new(), left_buttons: BTreeMap::new(), right_buttons: BTreeMap::new() }
     }
 }
 

@@ -749,3 +749,85 @@ impl Quiet {
     }
     pub fn set(&self, _: bool) {}
 }
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventTapCreate(tap: u32, place: u32, options: u32, mask: u64, seen: extern "C" fn(*const c_void, u32, *mut c_void, *mut c_void) -> *mut c_void, with: *mut c_void) -> *mut c_void;
+    fn CGEventTapEnable(tap: *mut c_void, on: bool);
+    fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
+    fn CFMachPortCreateRunLoopSource(alloc: *const c_void, port: *mut c_void, order: isize) -> *mut c_void;
+    fn CFRunLoopGetCurrent() -> *mut c_void;
+    fn CFRunLoopAddSource(to: *mut c_void, source: *mut c_void, mode: *const c_void);
+    fn CFRunLoopRun();
+    static kCFRunLoopCommonModes: *const c_void;
+}
+
+/// Notices Steam moving the pointer or clicking, while it's asked to. macOS says
+/// which program sent each. Keys aren't looked at.
+#[derive(Default)]
+pub struct Others(Option<usize>, bool);
+
+static SENDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn on_mouse(_: *const c_void, _: u32, event: *mut c_void, _: *mut c_void) -> *mut c_void {
+    /// kCGEventSourceUnixProcessID. A real mouse has none.
+    const FROM: u32 = 41;
+    if !event.is_null() {
+        // SAFETY: macOS's own event, for the length of this call.
+        let from = unsafe { CGEventGetIntegerValueField(event, FROM) } as i32;
+        if from != 0 && from != std::process::id() as i32 {
+            SENDER.store(from, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    event
+}
+
+impl Others {
+    /// Looks only while `on`, on a thread of its own. It only watches, so
+    /// nobody's mouse waits for it.
+    pub fn set(&mut self, on: bool) {
+        if on == self.1 {
+            return;
+        }
+        self.1 = on;
+        let tap = *self.0.get_or_insert_with(|| {
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                /// Moves, drags, the buttons and the wheel.
+                const MOUSE: u64 = 0b1110 << 24 | 1 << 22 | 0b1111_1110;
+                // SAFETY: made on this thread, which keeps them until the app ends.
+                unsafe {
+                    let tap = CGEventTapCreate(1, 1, 1, MOUSE, on_mouse, std::ptr::null_mut());
+                    let _ = tell.send(tap as usize);
+                    if !tap.is_null() {
+                        CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0), kCFRunLoopCommonModes);
+                        CFRunLoopRun();
+                    }
+                }
+            });
+            told.recv().unwrap_or(0)
+        });
+        if tap != 0 {
+            // SAFETY: made above, and never let go.
+            unsafe { CGEventTapEnable(tap as *mut c_void, on) };
+        }
+    }
+
+    /// Whether Steam has moved anything since the last call.
+    pub fn moved(&self) -> bool {
+        let from = SENDER.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if from == 0 {
+            return false;
+        }
+        let mut path = [0u8; 4096];
+        // SAFETY: a buffer and its length.
+        let n = unsafe { libc::proc_pidpath(from, path.as_mut_ptr().cast(), path.len() as u32) };
+        let path = String::from_utf8_lossy(&path[..n.max(0) as usize]).to_lowercase();
+        path.rsplit('/').next().is_some_and(|name| name.starts_with("steam")) || path.contains("/steam.app/")
+    }
+
+    /// `moved` already knows that it's Steam.
+    pub fn steam() -> bool {
+        true
+    }
+}

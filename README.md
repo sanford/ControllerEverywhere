@@ -160,7 +160,7 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 
 - **Games** from Steam, Epic, GOG and Xbox are known by where they're installed, and on a Mac, any app that says it's a game and fills the screen. So far it's been tried with a Steam game on Windows.
 - **Other games and emulators:** press View and Menu once while one fills the screen, and it remembers. It stays on in browsers and video players.
-- **With Steam open,** Steam may also use View and Menu, to leave a game and go back to it.
+- **With Steam open,** Steam may move the pointer with the same controller, so one press does two things. If it does, the app shows you how to turn that off in Steam. Steam may also use View and Menu, to leave a game and go back to it.
 - **On a Mac,** it needs your permission in System Settings › Privacy & Security: **Accessibility** to move the pointer and type (**System & App Protection Override** from macOS 27.3), and **Input Monitoring** too for a Steam controller. Setup takes you to both the first time.
 - **On Windows,** it can't yet work in admin prompts, or in programs run as administrator. We've tested a way to do admin prompts, and it's on the way.
 - **Controllers:** used so far with an Xbox Elite 2 on Windows. Others that [SDL](https://www.libsdl.org) knows should work. If yours doesn't, please open an issue.
@@ -169,9 +169,8 @@ On Windows, click the tray icon for settings and right-click it for the menu. On
 
 ## What's next
 
-1. Saying so when Steam is using the controller too
-2. Admin prompts on Windows
-3. Linux
+1. Admin prompts on Windows
+2. Linux
 
 The whole plan, with how each part is tested, is in [docs/PLAN.md](docs/PLAN.md).
 

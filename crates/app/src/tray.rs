@@ -14,10 +14,15 @@ pub struct Tray {
     hint: MenuItem,
 }
 
+/// What the menu's first line is about, when it can be chosen.
+static LINE_IS_STEAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub enum Chosen {
     Pause,
     /// What's still to allow.
     Setup,
+    /// How to have Steam leave the controller to us.
+    Steam,
     Settings,
     Quit,
 }
@@ -54,6 +59,8 @@ fn says(s: &Status) -> String {
         "No controller connected".into()
     } else if let Some(game) = s.game.as_ref().filter(|_| s.paused) {
         format!("Paused for {game}")
+    } else if s.steam && !s.paused {
+        "Steam is using your controller too…".into()
     } else {
         format!("{}: {}", if s.paused { "Paused" } else { "Controller" }, s.pads.join(", "))
     }
@@ -91,7 +98,7 @@ impl Tray {
             if e.id == pause_id {
                 chosen(Chosen::Pause);
             } else if e.id == line_id {
-                chosen(Chosen::Setup);
+                chosen(if LINE_IS_STEAM.load(std::sync::atomic::Ordering::Relaxed) { Chosen::Steam } else { Chosen::Setup });
             } else if e.id == settings_id {
                 chosen(Chosen::Settings);
             } else if e.id == quit_id {
@@ -105,7 +112,9 @@ impl Tray {
     pub fn show(&self, s: &Status) {
         let says = says(s);
         self.line.set_text(&says);
-        self.line.set_enabled(s.needs());
+        let steam = s.steam && !s.paused && !s.needs();
+        LINE_IS_STEAM.store(steam, std::sync::atomic::Ordering::Relaxed);
+        self.line.set_enabled(s.needs() || steam);
         self.pause.set_text(if s.paused { "Resume" } else { "Pause" });
         self.hint.set_text(hint(s.hands));
         // Windows cuts a longer one off at 127.

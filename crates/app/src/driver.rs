@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 
 use ce_core::{Button, Engine, Hands, Hold, Input, Out};
 use ce_input::Controllers;
-use ce_platform::{Focus, Output, Quiet};
+use ce_platform::{Focus, Others, Output, Quiet};
 
 use crate::games::Games;
 use crate::guard::Guard;
 use crate::keys::Keyboard;
+use crate::steam::Twice;
 use crate::store::{self, Watch};
 
 /// What the menu bar icon shows.
@@ -23,6 +24,8 @@ pub struct Status {
     pub game: Option<String>,
     pub pads: Vec<String>,
     pub hands: Hands,
+    /// Steam is moving things with the same controller.
+    pub steam: bool,
     pub problem: Option<String>,
 }
 
@@ -81,6 +84,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, used: &Used, heard: impl Fn(Button), 
     let start = Instant::now();
     let (mut said, mut allowed, mut checked) = (None, dry || ce_platform::allowed(), Instant::now());
     let mut listens = ce_platform::may_listen();
+    let (mut others, mut twice, mut steam) = (Others::default(), Twice::default(), false);
     let mut listening = ce_platform::Listening::default();
     let mut deaf = !listens && ce_platform::steam_controller();
     loop {
@@ -161,8 +165,16 @@ pub fn run(asks: Receiver<Ask>, dry: bool, used: &Used, heard: impl Fn(Button), 
         output.settle();
         held = engine.held().collect();
         guard.say(held.iter().copied());
+        let moved = others.moved();
+        let using = allowed && !engine.paused() && engine.busy();
+        let steam_too = twice.look(using, steam && moved, now);
+        others.set(steam && !engine.paused() && twice.looking(now));
         if checked.elapsed() > Duration::from_secs(if allowed && !deaf { 5 } else { 1 }) {
             (allowed, checked) = (dry || ce_platform::allowed(), Instant::now());
+            steam = !dry && Others::steam();
+            if !steam {
+                twice.forget();
+            }
             if !listens {
                 listens = if deaf { listening.look() } else { ce_platform::may_listen() };
                 if listens {
@@ -171,7 +183,7 @@ pub fn run(asks: Receiver<Ask>, dry: bool, used: &Used, heard: impl Fn(Button), 
                 deaf = !listens && ce_platform::steam_controller();
             }
         }
-        let status = Status { allowed, deaf, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), hands: engine.settings.buttons.hands(), problem: None };
+        let status = Status { allowed, deaf, paused: engine.paused(), game: games.pausing(), pads: engine.pads().map(String::from).collect(), hands: engine.settings.buttons.hands(), steam: steam_too, problem: None };
         if said.as_ref() != Some(&status) {
             // Windows gets its own controller navigation back whenever we're not driving.
             quiet.set(!status.paused && !status.pads.is_empty());

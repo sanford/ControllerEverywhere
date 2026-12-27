@@ -58,4 +58,4 @@ pub enum Permission {
 pub const MAY_LISTEN: &str = "--may-listen";
 pub const LISTENS: i32 = 17;
 
-pub use os::{Focus, Listening, Output, Quiet, SingleInstance, adds_by_hand, allowed, ask_permission, check_signed, detach, end_in, end_other, float, front, game_folders, let_front, may_listen, mouse_down, move_window, near, near_pointer, open_privacy, point_in, prepare, release, running, set_beside, started, stay_responsive, steam_controller};
+pub use os::{Focus, Listening, Others, Output, Quiet, SingleInstance, adds_by_hand, allowed, ask_permission, check_signed, detach, end_in, end_other, float, front, game_folders, let_front, may_listen, mouse_down, move_window, near, near_pointer, open_privacy, point_in, prepare, release, running, set_beside, started, stay_responsive, steam_controller};

@@ -249,7 +249,7 @@ Early on purpose: signing, permissions and updates hide surprises.
 - Always on, always off or automatic, for each app, remembered
 - Says why it paused, with one press to override
 - Profiles that switch with the focused app
-- Detects Steam's own desktop controls and helps turn off the double input
+- Detects Steam's own desktop controls and helps turn off the double input (built 2026-12-27, not yet tried with Steam. It goes by what Steam does: on Windows, clicks and movement another program sent, and on a Mac, the program macOS says sent them, only while the controller is used, and only if they stop when it does. Keys aren't looked at)
 - Focused-app support on GNOME through a small extension
 
 **Auto**
